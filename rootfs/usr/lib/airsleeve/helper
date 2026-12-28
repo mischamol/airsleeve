@@ -119,7 +119,66 @@ def reboot(d):
     must("systemctl", "reboot")
 
 
+# ---- Network share (SMB), read-only ----
+NAS_DIR, NAS, NAS_LOGIN = "/run/airsleeve-music/nas", "/etc/airsleeve/nas.json", "/etc/airsleeve/nas.login"
+
+
+def nas_mount(d):
+    """Mounts the saved share. Done when it is needed, so a NAS that is off does not hold up the boot."""
+    if not os.path.exists(NAS) or os.path.ismount(NAS_DIR):
+        return
+    with open(NAS) as f:
+        n = json.load(f)
+    login = f"credentials={NAS_LOGIN}" if n["user"] else "guest"
+    os.makedirs(NAS_DIR, exist_ok=True)
+    try:
+        r = run("mount", "-t", "cifs", f"//{n['server']}/{n['share']}", NAS_DIR, "-o",
+                f"ro,nosuid,nodev,noexec,soft,iocharset=utf8,uid=airsleeve,gid=airsleeve,{login}")
+    except subprocess.TimeoutExpired:
+        raise c.Invalid(f"{n['server']} does not respond")
+    if r.returncode:
+        code = (re.search(r"error\((\d+)\)", r.stderr) or ["", ""])[1]
+        raise c.Invalid({"13": "The network share refused the name or password", "2": "This share does not exist on the server",
+                         "6": "This share does not exist on the server"}.get(code)
+                        or f"Could not connect to {n['server']}. Is it on, and is the name right?")
+
+
+def nas_forget(d):
+    run("umount", "-l", NAS_DIR)
+    for p in (NAS, NAS_LOGIN):
+        if os.path.exists(p):
+            os.unlink(p)
+
+
+def nas_save(d):
+    server, share, user, pw = (d[k] for k in ("server", "share", "user", "password"))
+    if not all(isinstance(x, str) and len(x) < 256 and not re.search(r"[\x00-\x1f]", x) for x in (server, share, user, pw)):
+        raise c.Invalid("Invalid network share")
+    share = share.replace("\\", "/").strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?", server):
+        raise c.Invalid("Enter the name or IP address of the server, such as nas.local")
+    if not share or ".." in share.split("/"):
+        raise c.Invalid("Enter the name of the share, such as music")
+    old = {p: open(p).read() for p in (NAS, NAS_LOGIN) if os.path.exists(p)}
+    if not pw and user and old.get(NAS) and json.loads(old[NAS])["user"] == user and json.loads(old[NAS])["server"] == server:
+        pw = (re.search(r"(?m)^password=(.*)$", old.get(NAS_LOGIN, "")) or ["", ""])[1]
+    os.makedirs(os.path.dirname(NAS), exist_ok=True)
+    nas_forget(d)
+    c.write_atomic(NAS, json.dumps({"server": server, "share": share, "user": user}), 0o644)
+    if user:
+        domain, slash, name = user.rpartition("\\")
+        c.write_atomic(NAS_LOGIN, (f"domain={domain}\n" if slash else "") + f"username={name}\npassword={pw}\n", 0o600)
+    try:
+        nas_mount(d)
+    except c.Invalid:           # keep what worked before
+        nas_forget(d)
+        for p, text in old.items():
+            c.write_atomic(p, text, 0o600 if p == NAS_LOGIN else 0o644)
+        raise
+
+
 VERBS = {
+    "nas-mount": nas_mount, "nas-save": nas_save, "nas-forget": nas_forget,
     "restart-airplay": restart_airplay,
     "restart-kiosk": lambda d: must("systemctl", "restart", "airsleeve-kiosk"),
     "reboot": reboot,

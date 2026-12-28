@@ -73,6 +73,9 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .page h1 { font-size: 28px; margin: 4px 0 2px; letter-spacing: -.02em; }
 .head { display: flex; align-items: center; gap: 4px; margin-left: -12px; }
 .list .pick { gap: 16px; } .list .pick:first-child { border-top: 0; } .list svg { color: var(--accent); } .list svg:last-child { color: var(--dim); width: 18px; }
+.entry { display: flex; align-items: center; border-top: 1px solid var(--line); } .entry .pick { border-top: 0; flex: 1; min-width: 0; } .card > .entry:first-child { border-top: 0; }
+.entry .pick > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+.entry .pick svg { color: var(--accent); } .entry .pick[aria-current] { color: var(--accent); } .entry .icon { color: var(--dim); } .entry .icon[aria-pressed=true] { color: var(--accent); }
 .steps { list-style: none; counter-reset: s; margin: 0; padding: 0; }
 .steps li { counter-increment: s; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); min-height: 64px; }
 .steps li::before { content: counter(s); width: 28px; height: 28px; border-radius: 50%; background: var(--panel2); display: grid; place-items: center; font-size: 14px; font-weight: 600; }

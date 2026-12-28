@@ -1,8 +1,19 @@
 # AirSleeve
 
-A minimal image that turns a Raspberry Pi 4 or 5 into an AirPlay 2 player. It combines [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9 with a web GUI, HAT support and a touchscreen display, and is based on Raspberry Pi OS Lite (Debian 13, 64-bit).
+A minimal image that turns a Raspberry Pi 4 or 5 into an AirPlay 2 player. It combines [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9 with a web GUI, HAT support and a touchscreen display. It also plays internet radio and music files from a USB disk or NAS, with the same convolution and loudness. It is based on Raspberry Pi OS Lite (Debian 13, 64-bit).
 
-> **Test release.** AirSleeve is mostly tested in a virtual machine. Playback is confirmed on a Raspberry Pi 4 with an Audiophonics Digipi+ Pro. Raspberry Pi 5, other HATs and wifi are still untested.
+> **Test release.** AirSleeve is mostly tested in a virtual machine. Playback is confirmed on a Raspberry Pi 4 with an Audiophonics Digipi+ Pro. Raspberry Pi 5, other HATs and wifi are still untested, and so are radio and music files on a real Raspberry Pi.
+
+<p>
+  <img src="docs/player.png" width="24%" alt="Player with album art, controls, volume and audio quality">
+  <img src="docs/music.png" width="24%" alt="Music page with radio stations, a USB disk and a network share">
+  <img src="docs/sound.png" width="24%" alt="Sound page with convolution settings">
+  <img src="docs/settings.png" width="24%" alt="Settings page">
+</p>
+
+On a local screen, such as the Raspberry Pi Touch Display 2:
+
+<img src="docs/screen.jpg" width="75%" alt="Player on a landscape touchscreen">
 
 ## Installing
 
@@ -19,6 +30,29 @@ Do not open the image through "Use custom": Imager then offers no settings.
 Open **Settings > Output**. HATs with an EEPROM are detected automatically. If yours is not, choose its type from the list, save and restart. Check left and right with the test tones, and start with a low amplifier volume.
 
 For DACs with their own volume control (such as the PCM51xx), you can set the volume control to **Hardware**. Loudness only works with **Software**. This is a limitation of shairport-sync, and the GUI prevents the combination.
+
+## Radio and music files
+
+Open the **Music** tab. The sound goes through shairport-sync, so volume, convolution and loudness work as they do with AirPlay. If someone starts AirPlay, it takes over and your music pauses.
+
+**Radio.** Press **Find a station** to search the public list of [radio-browser.info](https://www.radio-browser.info), and the star to keep a station. Under **Add by address** you can enter the address of a stream or playlist yourself.
+
+**USB.** Connect a USB disk (FAT, exFAT, NTFS or ext4) and it appears by itself. It is mounted read-only, so you can unplug it at any time.
+
+**NAS or computer.** Fill in the server, share and login under **Settings > Network share**. This uses Windows sharing (SMB), read-only.
+
+<img src="docs/files.png" width="24%" alt="Songs in a folder, with Play all and Shuffle">
+
+You browse by folder. Choosing a song plays the rest of its folder after it. **Play all** and **Shuffle** also include the folders below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
+
+Everything is converted to 44.1 kHz and 16 bit, which is what classic AirPlay carries. Files with a higher resolution do play, but not at that resolution.
+
+## Audio quality in the player
+
+The player shows the format of what is playing:
+
+- **Files and radio:** the bitrate, or **Lossless** with the resolution of the source. Some stations do not give a bitrate.
+- **AirPlay:** what your phone or computer sends. ALAC is shown as **Lossless**. For AAC, shairport-sync measures the bitrate, which appears after about ten seconds. The original quality at the streaming service is not known.
 
 ## Convolution
 
@@ -37,8 +71,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.1.2.tar.gz | tar xz
-sudo airsleeve-0.1.2/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.1.3.tar.gz | tar xz
+sudo airsleeve-0.1.3/install.sh
 ```
 
 ## SD card writes
@@ -46,7 +80,7 @@ sudo airsleeve-0.1.2/install.sh
 - Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
 - Automatic apt jobs are off, so **you install security updates yourself** under **Settings > Updates**.
-- Settings are only written when you change something.
+- Settings and radio stations are only written when you change something. Music is never copied to the card.
 - Updates are the exception: building shairport-sync temporarily writes about 1 GB to the card.
 
 The system is writable, so shut it down from the GUI rather than pulling the plug.
@@ -54,6 +88,8 @@ The system is writable, so shut it down from the GUI rather than pulling the plu
 ## Security
 
 The GUI has no password. Anyone on your network can control the player, change settings and shut it down. Never expose port 80 to the internet.
+
+The login for your NAS is stored on the SD card, readable only by root, and is never sent back to the browser. Use an account that may only read your music. Searching for radio stations contacts radio-browser.info; playing one contacts that station.
 
 Requests from other websites are refused, and the web server runs without root privileges. The shairport-sync options that run your own programs are deliberately left out of the GUI.
 
@@ -85,17 +121,21 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `rootfs/usr/lib/airsleeve/common.py` | Settings schema, checks and shairport-sync configuration generator |
 | `rootfs/usr/lib/airsleeve/server.py` | Web API and D-Bus link to shairport-sync |
 | `rootfs/usr/lib/airsleeve/helper` | The only part of the GUI that runs as root, with a fixed set of commands |
+| `rootfs/usr/lib/airsleeve/media.py` | Plays radio and files, as a service of its own |
+| `rootfs/usr/lib/airsleeve/raop.py` | AirPlay sender that brings this sound to shairport-sync |
+| `rootfs/usr/lib/airsleeve/usb` | Mounts USB disks read-only |
 | `rootfs/usr/lib/airsleeve/update` | Updates Raspberry Pi OS, AirSleeve and shairport-sync |
 | `rootfs/usr/lib/airsleeve/build-shairport` | Builds the latest shairport-sync |
 | `rootfs/usr/lib/airsleeve/kiosk` | Local screen (labwc and Chromium) |
 | `rootfs/usr/lib/airsleeve/hats.json` | HAT list |
 | `rootfs/usr/lib/airsleeve/web/` | Interface |
+| `docs/` | Screenshots |
 | `build/` | Build and test scripts |
 | `install.sh` | Updates AirSleeve on an existing installation |
-| `tests/` | Tests for the settings logic and mixer detection |
+| `tests/` | Tests for the settings logic, mixer detection, and radio and files |
 
 ## Software used
 
-AirSleeve includes [shairport-sync](https://github.com/mikebrady/shairport-sync) and [nqptp](https://github.com/mikebrady/nqptp) by Mike Brady, [log2ram](https://github.com/azlux/log2ram) by azlux, Raspberry Pi OS, labwc and Chromium, each under its own license. The HAT list is partly based on the one from [moOde](https://github.com/moode-player/moode).
+AirSleeve includes [shairport-sync](https://github.com/mikebrady/shairport-sync) and [nqptp](https://github.com/mikebrady/nqptp) by Mike Brady, [log2ram](https://github.com/azlux/log2ram) by azlux, Raspberry Pi OS, labwc and Chromium, each under its own license. Radio and files are decoded with [FFmpeg](https://ffmpeg.org). The HAT list is partly based on the one from [moOde](https://github.com/moode-player/moode).
 
 AirPlay is a trademark of Apple Inc. This project is not affiliated with Apple.

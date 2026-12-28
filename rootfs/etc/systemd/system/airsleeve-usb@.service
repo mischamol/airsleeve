@@ -1,0 +1,10 @@
+[Unit]
+Description=AirSleeve: music on USB disk %I
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/airsleeve/usb add %I
+ExecStop=/usr/lib/airsleeve/usb remove %I

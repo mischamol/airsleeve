@@ -6,11 +6,20 @@ set -euo pipefail
 cd "$(dirname "$0")"; . build/versions.env
 [ "$(id -u)" = 0 ] || { echo "Run this with sudo."; exit 1; }
 [ -f /etc/airsleeve-release ] || { echo "This is not an AirSleeve system."; exit 1; }
+# Packages that older versions did not have
+if ! command -v ffmpeg >/dev/null || ! command -v mount.cifs >/dev/null; then
+  echo "Installing ffmpeg and cifs-utils"; export DEBIAN_FRONTEND=noninteractive; L=$(mktemp -d /run/airsleeve-lists.XXXX); trap 'rm -rf "$L"' EXIT; chmod 755 "$L"
+  O=(-qq -o Dir::State::Lists="$L" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Acquire::GzipIndexes=true)
+  apt-get "${O[@]}" update; apt-get "${O[@]}" install -y --no-install-recommends ffmpeg cifs-utils >/dev/null; apt-get clean
+fi
 rsync -rl --chmod=D755,F644 rootfs/ /
-chmod 755 /usr/lib/airsleeve/{genconf,helper,kiosk,server.py,compile,build-shairport,update}; chmod 440 /etc/sudoers.d/airsleeve
+chmod 755 /usr/lib/airsleeve/{genconf,helper,kiosk,server.py,compile,build-shairport,update,media.py,usb}; chmod 440 /etc/sudoers.d/airsleeve
 rm -f /usr/lib/airsleeve/update-shairport /etc/systemd/system/airsleeve-update.service  # from 0.1.1
 echo "AirSleeve $IMAGE_VERSION" > /etc/airsleeve-release
-systemctl daemon-reload
+systemctl daemon-reload; systemd-tmpfiles --create /etc/tmpfiles.d/airsleeve.conf || true; udevadm control --reload
+udevadm trigger --action=add --subsystem-match=block --property-match=ID_BUS=usb
+# While it plays, the media service goes on with the old version and restarts itself afterwards.
+systemctl enable -q --now airsleeve-media
 if [ "${1:-}" = --no-restart ]; then
   systemctl restart airsleeve
 else

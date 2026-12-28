@@ -1,0 +1,17 @@
+[Unit]
+Description=AirSleeve radio and music files
+After=network.target
+
+[Service]
+User=airsleeve
+ExecStart=/usr/lib/airsleeve/media.py
+RuntimeDirectory=airsleeve-media
+RuntimeDirectoryMode=0750
+Restart=always
+RestartSec=2
+Nice=-5
+NoNewPrivileges=yes
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+#!/bin/bash
+# Mounts USB disks read-only for the media service. Started by udev through airsleeve-usb@.service.
+#   usb add|remove sda1
+set -euo pipefail
+DEV=/dev/$2; DIR=/run/airsleeve-music/usb; NOTE=/run/airsleeve-usb-$2
+if [ "$1" = remove ]; then
+  [ -f "$NOTE" ] || exit 0
+  M=$(cat "$NOTE"); umount -l "$M" 2>/dev/null || true; rmdir "$M" 2>/dev/null || true; rm -f "$NOTE"; exit 0
+fi
+# Not the disk that the system itself runs from.
+disk() { lsblk -nso NAME,TYPE "$1" 2>/dev/null | awk '$2=="disk"{gsub(/[^a-z0-9]/,"",$1); print $1}'; }
+for m in / /boot/firmware; do
+  s=$(findmnt -nvo SOURCE "$m" || true); [ -n "$s" ] && [ "$(disk "$s")" = "$(disk "$DEV")" ] && exit 0
+done
+LABEL=$(blkid -o value -s LABEL "$DEV" | tr -d '/\\\n' | tr -c '[:alnum:]._ \200-\377-' '_' | sed 's/^[. ]*//; s/ *$//')
+M="$DIR/${LABEL:-USB disk}"; n=2; while [ -e "$M" ]; do M="$DIR/${LABEL:-USB disk} $n"; n=$((n + 1)); done
+OPT=ro,nosuid,nodev,noexec,noatime
+case $(blkid -o value -s TYPE "$DEV") in
+  vfat | exfat) OPT+=,iocharset=utf8,umask=022 ;;
+  ntfs) set -- "$@" -t ntfs3; OPT+=,iocharset=utf8,umask=022 ;;
+  ext4 | ext3) OPT+=,noload ;;
+esac
+mkdir -p "$M"
+if mount "${@:3}" -o "$OPT" "$DEV" "$M"; then echo "$M" > "$NOTE"; echo "$DEV is available as ${M##*/}"; else rmdir "$M"; exit 1; fi

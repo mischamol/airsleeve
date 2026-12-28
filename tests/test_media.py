@@ -1,0 +1,75 @@
+"""Radio and files: playing order, paths, stations and audio quality. Requires aiohttp and dbus-fast, not ffmpeg."""
+import asyncio, base64, os, sys, tempfile, unittest
+T = os.path.realpath(tempfile.mkdtemp()); os.environ.update(AIRSLEEVE_STATE=T, AIRSLEEVE_RUN=T, AIRSLEEVE_MUSIC=T + "/music")
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv.pop(1) if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "../rootfs/usr/lib/airsleeve"))
+import common as c, media, raop, server
+
+
+class Media(unittest.TestCase):
+    def setUp(self):
+        os.makedirs(T + "/music/nas/B", exist_ok=True)
+        for f in ("nas/10.mp3", "nas/2.flac", "nas/.hidden.mp3", "nas/a.txt", "nas/B/1.ogg"):
+            open(f"{T}/music/{f}", "w").close()
+        if not os.path.lexists(T + "/music/nas/out"):
+            os.symlink("/etc", T + "/music/nas/out")
+
+    def test_files(self):
+        self.assertEqual(media.listing("nas")["files"], ["2.flac", "10.mp3"])
+        self.assertEqual([os.path.relpath(p, T + "/music") for p in media.collect("nas")], ["nas/2.flac", "nas/10.mp3", "nas/B/1.ogg"])
+        for bad in ("..", "../../etc", "/etc", "nas/out"):
+            self.assertRaises(c.Invalid, media.listing, bad)
+
+    def test_quality(self):
+        self.assertEqual(media.quality("mp3", 320000), "MP3 · 320 kbps")
+        self.assertEqual(media.quality("flac", 900000, 96000, 24), "FLAC · 24 bit · 96 kHz · Lossless")
+        self.assertEqual(media.quality("pcm_s16le", 0, 44100, 16), "PCM · 16 bit · 44.1 kHz · Lossless")
+        self.assertEqual(media.quality("aac"), "AAC")
+
+    def test_station(self):
+        self.assertEqual(media.station({"url": "https://a.example/x", "icon": "javascript:1"}), {"name": "a.example", "url": "https://a.example/x", "icon": "", "info": ""})
+        for bad in ("file:///etc/passwd", "ftp://a", "http://", "http://a b", None):
+            self.assertRaises(c.Invalid, media.station, {"url": bad})
+
+    def test_order(self):
+        async def run():
+            p = media.Player()
+            p.kind, p.queue = "files", list("abcde")
+            p._arrange(3)
+            self.assertEqual((p.at, p._following()), (3, 4))
+            p.at = 4
+            self.assertIsNone(p._following())
+            p.loop = "All"; self.assertEqual(p._following(), 0)
+            p.loop = "One"; self.assertEqual((p._following(), p._following(auto=False)), (4, 0))
+            p.shuffle = True; p._arrange(2)
+            self.assertEqual((p.order[0], sorted(p.order), p.at), (2, [0, 1, 2, 3, 4], 0))
+        asyncio.run(run())
+
+    def test_ogg_title(self):
+        titles, r = [], object.__new__(media.Radio)
+        r.on_title = titles.append
+        tag = lambda s: len(s.encode()).to_bytes(4, "little") + s.encode()
+        r._ogg(b"OggS" + tag("ARTIST=Zoë") + tag("title=Song") + b"rest")
+        self.assertEqual(titles, ["Zoë - Song"])
+
+    def test_airplay_bitrate(self):
+        async def run():
+            server.PIPE = T + "/pipe"
+            os.mkfifo(server.PIPE)
+            a = server.App(); task = asyncio.create_task(a.metadata_loop())
+            await asyncio.sleep(0.1)
+            item = lambda s: b'<item><type>73736e63</type><code>61627274</code><length>9</length>\n<data encoding="base64">\n' + base64.b64encode(s) + b"</data></item>\n"
+            with open(server.PIPE, "wb", 0) as f:
+                f.write(b"x" * 5000 + item(b"1/1/44100") + item(b"320000/441000/44100")[:90])
+                await asyncio.sleep(0.05)
+                f.write(item(b"320000/441000/44100")[90:])
+                await asyncio.sleep(0.05)
+                self.assertEqual(a.airplay_quality("AAC/44100/F24/2"), "AAC · 44.1 kHz · 256 kbps")
+                self.assertEqual(a.airplay_quality("ALAC/44100/S16/2"), "ALAC · 44.1 kHz · Lossless")
+                self.assertEqual(a.airplay_quality(""), "")
+            task.cancel()
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    unittest.main()

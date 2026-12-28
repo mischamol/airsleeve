@@ -28,6 +28,11 @@ const ICONS = {
   settings: ["M4 7h9M19 7h1M4 17h1M11 17h9M18.500 7a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM10.500 17a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z"],
   network: ["M3 9.500a13 13 0 0 1 18 0M6.200 13a8.500 8.500 0 0 1 11.600 0M9.300 16.300a4 4 0 0 1 5.400 0M12 19.500h.01"],
   update: ["M12 4v11M7.500 10.500 12 15l4.500-4.500M5 20h14"], status: ["M12 11v5.500M12 7.500h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"],
+  music: ["M4 5v14M8.500 5v14M12.500 5.800l3-.8 4.500 13.500-3 1z"],
+  radio: ["M5 9h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM7 9l10-5M11 14.500a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM14 13h3M14 16h3"],
+  folder: ["M4 6h5l2 2.500h8a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"],
+  disk: ["M8 3h8v6H8zM6 9h12v9a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3zM11 6h.01M13.500 6h.01"],
+  star: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z"], starred: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z", 1],
   back: ["M14.500 5l-7 7 7 7"], go: ["M9.500 5l7 7-7 7"],
 };
 function icon(n) {
@@ -71,9 +76,10 @@ let P = { running: false }, recv = 0, conf = null, schema = null, tab = "player"
 
 function connect() {
   const es = new EventSource("/api/events");
-  es.addEventListener("player", (e) => { P = JSON.parse(e.data); recv = performance.now(); if (tab === "player") drawPlayer(); });
+  es.addEventListener("player", (e) => { const old = P.error; P = JSON.parse(e.data); if (P.error && old !== undefined && P.error.n !== old?.n) toast(P.error.text, true); recv = performance.now(); if (tab === "player") drawPlayer(); });
   es.addEventListener("settings", (e) => { conf = JSON.parse(e.data); version ??= conf.version; mark(); if (tab !== "player" && !editing()) render(); });
   es.addEventListener("devices", () => { if (tab === "settings/output" && !editing()) render(); });
+  es.addEventListener("music", () => { if (tab.startsWith("music") && tab !== "music/search" && !editing()) render(); });
   es.addEventListener("blank", (e) => { if (kiosk) $("#blank").hidden = !JSON.parse(e.data); });
   es.onerror = () => { if (P.running !== null) { P = { running: null }; if (tab === "player") drawPlayer(); } };
 }
@@ -87,7 +93,7 @@ function drawPlayer() {
     const name = P.service_name || "AirSleeve";
     const [t, s] = P.running === null ? ["Connecting…", "Waiting for the player."]
       : P.running === false ? ["AirPlay is not running", "Check under Settings > Output that an audio device is selected."]
-      : [name, "Ready to play. Choose this player in the AirPlay menu on your iPhone, iPad or Mac."];
+      : [name, "Ready to play. Choose this player in the AirPlay menu on your iPhone, iPad or Mac, or choose something under Music."];
     main.replaceChildren(h("div", { class: "idle" }, icon("airplay"), h("h1", {}, t), h("p", {}, s)));
     accent(null);
     return;
@@ -111,12 +117,11 @@ function drawPlayer() {
   set(u.shuffle, P.shuffle); set(u.loop, P.loop); u.loop.title = P.loop === "One" ? "Repeat track" : "Repeat";
   if (!dragging) { u.vol.value = P.volume; u.vol.style.setProperty("--p", P.volume + "%"); u.db.textContent = db(P.volume); }
   u.prog.hidden = !(P.length > 0);
-  u.tech.textContent = [P.client, fmt(P.source_format)].filter(Boolean).join(" · ");
+  u.tech.textContent = [P.client, P.quality].filter(Boolean).join(" · ");
   tick();
 }
 // AirPlay volume runs from -30 to 0 dB; 0% is mute.
 const db = (p) => (+p ? num(Math.round((+p * 0.3 - 30) * 2) / 2, "dB") : "Muted");
-const fmt = (s) => { const m = /^(\w+)\/(\d+)\/(\w+)/.exec(s || ""); return m ? `${m[1]} ${num(m[2] / 1000)} kHz` : ""; };
 function buildPlayer() {
   const btn = (n, label, cls = "") => h("button", { class: "icon " + cls, "aria-label": label, onclick: act(() => api("player/" + (n === "play" ? "playpause" : n), "POST", {})) }, icon(n));
   const u = (ui = { artId: undefined, art: h("div", { class: "art" }), title: h("h1"), artist: h("b"), album: h("span"),
@@ -227,10 +232,51 @@ const button = (t, fn, cls = "") => h("button", { class: cls, onclick: act(fn) }
 // ---- Pages ----
 const KIND = { i2s: "HAT or I2S DAC", usb: "USB", hdmi: "HDMI", jack: "3.5 mm", virtual: "Virtual" };
 let hatDraft = null;
+let folder = "", found = null, query = "";
+const play = act(async (what) => { await api("music/play", "POST", what); go("player"); });
+const entry = (ic, label, sub, fn, extra, on) => h("div", { class: "entry" }, h("button", { class: "pick", onclick: fn, ...(on ? { "aria-current": "true" } : {}) }, icon(ic), h("span", {}, label, sub ? h("small", {}, sub) : null)), extra);
+const starButton = (s, mine) => h("button", { class: "icon", "aria-label": mine ? `Remove ${s.name} from your stations` : `Add ${s.name} to your stations`, "aria-pressed": String(mine), onclick: act(async () => {
+  if (mine && tab === "music" && !(await ask("Remove station?", s.name, "Remove"))) return;
+  await api("music/stations" + (mine ? "/remove" : ""), "POST", s); await render(); }) }, icon(mine ? "starred" : "star"));
 const pages = {
+  async music() {
+    const [st, b] = await Promise.all([api("music/stations"), api("music/browse")]);
+    return [card("Radio", st.length ? st.map((s) => entry("radio", s.name, s.info, () => play({ kind: "radio", ...s }), starButton(s, true), P.kind === "radio" && [P.title, P.artist, P.album].includes(s.name))) : h("p", { class: "note" }, "You have no stations yet."),
+        h("div", { class: "btns" }, button("Find a station", () => go("music/search")))),
+      card("Files", b.places.map((p) => entry(p.kind === "usb" ? "disk" : "network", p.name, p.kind === "usb" ? "USB" : b.nas, () => { folder = p.path; go("music/files"); })),
+        b.problem ? h("p", { class: "note" }, b.problem) : null,
+        b.places.length || b.problem ? null : h("p", { class: "note" }, "Connect a USB disk, or add a network share."),
+        h("div", { class: "btns" }, button(b.nas ? "Share settings" : "Add a network share", () => go("settings/share"))))];
+  },
+  async "music/search"() {
+    const st = await api("music/stations"), mine = (s) => st.some((x) => x.url === s.url);
+    const q = h("input", { type: "text", "aria-label": "Name of the station", placeholder: "Name of the station", value: query, autocomplete: "off", maxLength: 100 });
+    const name = h("input", { type: "text", id: "st-name", maxLength: 100, autocomplete: "off" }), url = h("input", { type: "text", id: "st-url", maxLength: 1000, autocomplete: "off", autocapitalize: "none", placeholder: "https://" });
+    return [h("form", { class: "rng", onsubmit: act(async (e) => { e.preventDefault(); query = q.value; q.blur(); toast("Searching…"); found = await api("music/search?q=" + encodeURIComponent(query)); await render(); }) }, q, h("button", { class: "primary" }, "Search")),
+      found ? card("", found.length ? found.map((s) => entry("radio", s.name, s.info, () => play({ kind: "radio", ...s }), starButton(s, mine(s)))) : h("p", { class: "note" }, "No stations found.")) : null,
+      more("Add by address", h("div", { class: "row" }, h("label", { for: "st-name" }, "Name"), name), h("div", { class: "row" }, h("div", {}, h("label", { for: "st-url" }, "Address"), h("small", {}, "Of the stream or its playlist.")), url),
+        h("div", { class: "btns" }, button("Add", async () => { await api("music/stations", "POST", { name: name.value, url: url.value.trim() }); toast("Added"); go("music"); }, "primary"))),
+      h("p", { class: "note" }, "Searching uses the public list of radio-browser.info.")];
+  },
+  async "music/files"() {
+    let b; try { b = await api("music/browse?path=" + encodeURIComponent(folder)); } catch (e) { return [h("p", { class: "note" }, e.message)]; }
+    const any = b.dirs.length || b.files.length;
+    return [any ? h("div", { class: "btns" }, button("Play all", () => play({ kind: "files", path: folder, folder: true }), "primary"), button("Shuffle", () => play({ kind: "files", path: folder, folder: true, shuffle: true }))) : h("p", { class: "note" }, "There is no music in this folder."),
+      any ? card("", b.dirs.map((d) => entry("folder", d, "", () => { folder += "/" + d; $("#main").dataset.tab = ""; render(); })),
+        b.files.map((f) => entry("note", f.replace(/\.[^.]+$/, ""), "", () => play({ kind: "files", path: folder + "/" + f })))) : null];
+  },
+  async "settings/share"() {
+    const s = await api("share"), F = (id, label, help, value, type = "text") => h("div", { class: "row" }, h("div", {}, h("label", { for: id }, label), help ? h("small", {}, help) : null),
+      h("input", { type, id, value, maxLength: 200, autocomplete: "off", autocapitalize: "none", ...(type === "password" && s.user ? { placeholder: "Set" } : {}) }));
+    return [card("Music on your NAS or computer", F("nas-server", "Server", "Name or IP address, such as nas.local", s.server), F("nas-share", "Share", "Such as music, or music/albums", s.share),
+      F("nas-user", "User name", "Leave empty if none is needed.", s.user), F("nas-password", "Password", "", "", "password"),
+      h("div", { class: "btns" }, button("Connect", async () => { toast("Connecting…"); const v = (k) => $("#nas-" + k).value; await api("share/save", "POST", { server: v("server").trim(), share: v("share").trim(), user: v("user").trim(), password: v("password") }); toast("Connected"); folder = "nas"; go("music/files"); }, "primary"),
+        s.server ? button("Remove", async () => { if (await ask("Remove the network share?", "Your files stay where they are.", "Remove")) { await api("share/forget", "POST", {}); render(); } }) : null)),
+      h("p", { class: "note" }, "Windows sharing (SMB). AirSleeve only reads your files and never changes them. Use an account that may only read.")];
+  },
   async settings() {
     const v = await api("system");
-    return [h("section", { class: "card list" }, SUBS.map(([id, label, ic, text]) => h("button", { class: "pick", onclick: () => go(id) }, icon(ic),
+    return [h("section", { class: "card list" }, SUBS.filter((x) => x[0].startsWith("settings/")).map(([id, label, ic, text]) => h("button", { class: "pick", onclick: () => go(id) }, icon(ic),
       h("span", {}, label, h("small", {}, id === "settings/network" ? `http://${v.hostname}.local` : id === "settings/status" ? v.image : text)), icon("go"))))];
   },
   async "settings/output"() {
@@ -313,7 +359,7 @@ const pages = {
       "Uptime": s.uptime > 86400 ? Math.floor(s.uptime / 86400) + " days" : s.uptime > 3600 ? Math.floor(s.uptime / 3600) + " h" : Math.floor(s.uptime / 60) + " min", "Written since boot": s.written !== null && size(s.written) };
     const log = h("pre", { hidden: true });
     return [card("Status", h("dl", {}, Object.entries(rows).filter(([, x]) => x).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)]))),
-      card("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log)];
+      card("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["music", "Music"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log)];
   },
   async power() {
     const row = (title, text, label, fn, cls) => h("div", { class: "row sw" }, h("div", {}, title, h("small", {}, text)), button(label, fn, cls));
@@ -363,10 +409,11 @@ async function join(n) {
 }
 
 // ---- Navigation ----
-const TABS = [["player", "Player", "note"], ["dsp", "Sound", "dsp"], ["settings", "Settings", "settings"], ["power", "Shutdown", "power"]];
+const TABS = [["player", "Player", "note"], ["music", "Music", "music"], ["dsp", "Sound", "dsp"], ["settings", "Settings", "settings"], ["power", "Shutdown", "power"]];
 const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and volume"], ["settings/airplay", "AirPlay", "airplay", "Name, password and protocol"],
+  ["settings/share", "Network share", "folder", "Music on your NAS or computer"],
   ["settings/screen", "Screen", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
-  ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""]];
+  ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["music/search", "Find a station"], ["music/files", "Files"]];
 let seq = 0;
 const render = act(async () => {
   document.querySelectorAll("nav button").forEach((b, i) => (TABS[i][0] === tab.split("/")[0] ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -378,10 +425,15 @@ const render = act(async () => {
   const m = $("#main"), y = m.dataset.tab === t ? m.scrollTop : 0;
   m.dataset.tab = t;
   const sub = SUBS.find((x) => x[0] === t);
-  m.replaceChildren(h("div", { class: "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back to Settings", onclick: () => go("settings") }, icon("back")), h("h1", {}, sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat().filter(Boolean)));
+  m.replaceChildren(h("div", { class: "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back", onclick: up }, icon("back")), h("h1", {}, t === "music/files" ? folder.split("/").filter((x) => x !== "usb").at(-1).replace(/^nas$/, "Network share") : sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat().filter(Boolean)));
   m.scrollTop = y;
 });
-function go(t) { tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
+function up() {
+  const at = folder.split("/");
+  if (tab === "music/files" && at.length > (at[0] === "usb" ? 2 : 1)) { folder = at.slice(0, -1).join("/"); $("#main").dataset.tab = ""; return render(); }
+  go(tab.split("/")[0]);
+}
+function go(t) { if (t === "music/files" && !folder) t = "music"; tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
 $("#nav").append(...TABS.map(([id, label, ic]) => h("button", { onclick: () => go(id) }, icon(ic), label)));
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && [...TABS, ...SUBS].some((x) => x[0] === t)) go(t); });
 
@@ -428,5 +480,5 @@ if (kiosk) {
   }, 5000);
 }
 const start = location.hash.slice(1);
-if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = start;
+if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = start === "music/files" ? "music" : start;
 render(); connect();

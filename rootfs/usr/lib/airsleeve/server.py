@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 """Web GUI and API of AirSleeve. Talks to shairport-sync over D-Bus."""
-import asyncio, fcntl, hashlib, ipaddress, json, logging, os, re, socket, sys, time
+import asyncio, base64, fcntl, hashlib, ipaddress, json, logging, os, re, socket, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
-from aiohttp import web
+from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector, web
 from dbus_fast import BusType, Message, MessageType, Variant
 from dbus_fast.aio import MessageBus
 
@@ -16,6 +16,9 @@ PROPS = "org.freedesktop.DBus.Properties"
 COMMANDS = {"play": "Play", "pause": "Pause", "playpause": "PlayPause", "next": "Next", "previous": "Previous", "stop": "Stop"}
 ART_DIR = "/run/shairport-sync/art/"
 UPDATE = "/run/airsleeve-update"
+MEDIA = "/run/airsleeve-media/socket"
+NAS = "/etc/airsleeve/nas.json"
+PIPE = "/run/shairport-sync/metadata"
 
 
 async def sh(*args, stdin=None, timeout=60):
@@ -61,6 +64,9 @@ class App:
         self.boot_at_start = self._boot_snapshot()
         self.live_failed = None  # time of the last start, if a live change did not come through
         self.last_pending = None
+        self.media = {"state": "Stopped"}   # radio and files, see media.py
+        self.bitrate = 0
+        self.media_art, self.local, self.http = None, False, None
 
     # -- D-Bus --
     async def call(self, dest, path, iface, member, sig="", body=()):
@@ -117,7 +123,89 @@ class App:
                 self.player = new
                 self.push("player", new)
 
+    # -- Radio and files --
+    async def ask_media(self, method, path, timeout=60, **kw):
+        try:
+            async with self.http.request(method, "http://media" + path, timeout=ClientTimeout(total=timeout), **kw) as r:
+                d = await r.read() if path == "/art" else await r.json()
+                if r.status != 200:
+                    raise c.Invalid(d["error"] if isinstance(d, dict) else "The command failed")
+                return d
+        except c.Invalid:
+            raise
+        except (ClientError, OSError, asyncio.TimeoutError, ValueError):
+            raise c.Invalid("Radio and files are not available right now")
+
+    async def media_loop(self):
+        """Follows the media service; it answers as soon as something changes."""
+        self.http = ClientSession(connector=UnixConnector(MEDIA))
+        v = ""
+        while True:
+            try:
+                m = await self.ask_media("GET", f"/wait?v={v}")
+                if m["art"] != (self.media_art and self.media_art[0]):
+                    data = await self.ask_media("GET", "/art") if m["art"] else None
+                    self.media_art = data and (m["art"], "image/png" if data[:4] == b"\x89PNG" else "image/jpeg", data)
+            except c.Invalid:
+                m = {"state": "Stopped", "version": ""}
+                await asyncio.sleep(2)
+            v, old, self.media = m["version"], self.media, m
+            if any(m.get(k) != old.get(k) for k in ("sources", "stations")):
+                self.push("music", {})
+            if m != old:
+                self.refresh_ev.set()
+
+    async def metadata_loop(self):
+        """shairport-sync only reports the measured bitrate through its metadata pipe."""
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                fd = os.open(PIPE, os.O_RDONLY | os.O_NONBLOCK)
+                reader = asyncio.StreamReader()
+                transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), os.fdopen(fd, "rb", 0))
+                buf = b""
+                try:
+                    while d := await reader.read(1 << 16):
+                        buf += d
+                        found = list(re.finditer(rb"<code>61627274</code>.*?base64\">\s*([A-Za-z0-9+/=]+)<", buf, re.S))     # 'abrt'
+                        if found:
+                            size, samples, rate = map(int, base64.b64decode(found[-1][1]).split(b"/"))
+                            self.bitrate = size * 8 * rate / samples if samples else 0
+                            self.refresh_ev.set()
+                            buf = buf[found[-1].end():]
+                        buf = buf[-400:]
+                finally:
+                    transport.close()
+            except (OSError, ValueError) as e:
+                log.debug("metadata: %s", e)
+            self.bitrate = 0
+            await asyncio.sleep(3)
+
+    def airplay_quality(self, fmt):
+        """'ALAC/44100/S16_LE/2' becomes 'ALAC · 44.1 kHz · Lossless'."""
+        codec, _, rest = (fmt or "").partition("/")
+        rate = rest.split("/")[0]
+        if not rate.isdigit():
+            return ""
+        kind = "Lossless" if codec in ("ALAC", "PCM") else f"{round(self.bitrate / 1000)} kbps" if self.bitrate else ""
+        return " · ".join(x for x in (codec, f"{int(rate) / 1000:g} kHz", kind) if x)
+
+    def media_view(self, base):
+        """Radio and files know their own titles; shairport-sync only sees a stream from this device."""
+        m = self.media
+        pos = m["position"] + (time.time() - m["at"] if m["state"] == "Playing" and m["length"] else 0)
+        if m["volume"] is not None:
+            base = {**base, "volume": 0 if m["volume"] < -30 else round((m["volume"] + 30) / 30 * 100), "muted": m["volume"] < -30}
+        return {**base, "active": True, "status": m["state"], **{k: m[k] for k in ("title", "artist", "album", "length", "shuffle", "loop", "quality", "kind")},
+                "genre": "", "position": pos, "at": time.time(), "art": m["art"], "client": "", "stream": "Local", "source_format": ""}
+
     async def read_player(self):
+        p = await self.read_airplay()
+        # While radio or a file is paused, a phone may be playing.
+        self.local = self.media["state"] == "Playing" or self.media["state"] == "Paused" and not (p.get("active"))
+        return {**(self.media_view(p) if self.local else p), "error": self.media.get("error")}
+
+    async def read_airplay(self):
         if not self.bus:
             return {"running": False}
         base = await self.get_all(SPS, SPS_PATH, SPS)
@@ -127,7 +215,10 @@ class App:
         meta = {**mp.get("Metadata", {}), **rc.get("Metadata", {})}
         active = bool(base.get("Active"))
         status = rc.get("PlayerState") if rc.get("PlayerState") in ("Playing", "Paused") else mp.get("PlaybackStatus", "Stopped")
-        has = active or status in ("Playing", "Paused")
+        # Our own radio and files arrive from this device; see media_view for those.
+        ours = str(rc.get("Client", "")).endswith("127.0.0.1")
+        active = active and not ours
+        has = not ours and (active or status in ("Playing", "Paused"))
         self.load_art(meta.get("mpris:artUrl") if has else None)
         vol = rc.get("AirplayVolume", -144.0)
         first = lambda k: ", ".join(x for x in meta.get(k, []) if x)
@@ -146,6 +237,7 @@ class App:
             "shuffle": arc.get("Shuffle"), "loop": arc.get("LoopStatus"),
             "client": rc.get("ClientName", "") if has else "", "stream": rc.get("StreamType", "") if has else "",
             "source_format": base.get("SourceFormat", "") if has else "", "output_format": base.get("OutputFormat", "") if has else "",
+            "quality": self.airplay_quality(base.get("SourceFormat")) if has else "",
             "service_name": base.get("ServiceName", ""), "version": base.get("Version", ""),
         }
 
@@ -366,9 +458,10 @@ async def player(req):
 
 @routes.get("/api/artwork")
 async def artwork(req):
-    if not A.art:
+    art = A.media_art if A.local else A.art
+    if not art:
         raise web.HTTPNotFound()
-    h, mime, data = A.art
+    h, mime, data = art
     return web.Response(body=data, content_type=mime, headers={
         "Cache-Control": "private, max-age=3600" if req.query.get("v") == h else "no-store"})
 
@@ -382,7 +475,10 @@ async def volume(req):
     if not 0 <= p <= 100:
         raise c.Invalid("Invalid volume")
     db = -144.0 if p == 0 else -30.0 + p * 0.3
-    await dbus_try(A.call(SPS, SPS_PATH, RC, "SetAirplayVolume", "d", [db]))
+    if A.local:     # shairport-sync would ask the sender to do it, and that is us
+        await A.ask_media("POST", "/volume", json={"db": db})
+    else:
+        await dbus_try(A.call(SPS, SPS_PATH, RC, "SetAirplayVolume", "d", [db]))
     A.refresh_ev.set()
     return ok()
 
@@ -401,7 +497,9 @@ async def dbus_try(coro):
 @routes.post("/api/player/{cmd}")
 async def command(req):
     cmd = req.match_info["cmd"]
-    if cmd in COMMANDS:
+    if A.local and (cmd in COMMANDS or cmd in ("shuffle", "loop")):
+        await A.ask_media("POST", f"/command/{cmd}")
+    elif cmd in COMMANDS:
         await dbus_try(A.call(SPS, SPS_PATH, RC, COMMANDS[cmd]))
     elif cmd == "shuffle":
         await dbus_try(A.set_prop(ARC, "Shuffle", "s", "Off" if A.player.get("shuffle") == "On" else "On"))
@@ -414,6 +512,70 @@ async def command(req):
     else:
         raise web.HTTPNotFound()
     A.refresh_ev.set()
+    return ok()
+
+
+# ---- Radio and files; the media service checks the input ----
+@routes.post("/api/music/play")
+async def music_play(req):
+    return ok(await A.ask_media("POST", "/play", json=await body(req)))
+
+
+@routes.get("/api/music/stations")
+async def music_stations(req):
+    return ok(await A.ask_media("GET", "/stations"))
+
+
+@routes.post("/api/music/stations")
+async def music_add(req):
+    return ok(await A.ask_media("POST", "/stations", json=await body(req)))
+
+
+@routes.post("/api/music/stations/remove")
+async def music_remove(req):
+    return ok(await A.ask_media("POST", "/stations/remove", json=await body(req)))
+
+
+@routes.get("/api/music/search")
+async def music_search(req):
+    return ok(await A.ask_media("GET", "/search", params={"q": req.query.get("q", "")}))
+
+
+@routes.get("/api/music/browse")
+async def music_browse(req):
+    path, problem = req.query.get("path", ""), None
+    try:
+        nas = json.loads(c._read(NAS))
+    except ValueError:
+        nas = None
+    if nas and (not path or path.split("/")[0] == "nas"):
+        try:
+            await helper("nas-mount")
+        except c.Invalid as e:
+            problem = str(e)
+            if path:
+                raise
+    return ok({**await A.ask_media("GET", "/browse", params={"path": path}), "problem": problem, "nas": nas and f"{nas['server']}/{nas['share']}"})
+
+
+@routes.get("/api/share")
+async def share(req):
+    try:
+        return ok(json.loads(c._read(NAS)))     # without the password, which only root can read
+    except ValueError:
+        return ok({"server": "", "share": "", "user": ""})
+
+
+@routes.post("/api/share/{action}")
+async def set_share(req):
+    if req.match_info["action"] == "save":
+        d = await body(req)
+        await helper("nas-save", **{k: str(d.get(k) or "") for k in ("server", "share", "user", "password")})
+    elif req.match_info["action"] == "forget":
+        await helper("nas-forget")
+    else:
+        raise web.HTTPNotFound()
+    A.push("music", {})
     return ok()
 
 
@@ -739,7 +901,7 @@ async def system_action(req):
 
 @routes.get("/api/logs")
 async def logs(req):
-    unit = {"airplay": "shairport-sync", "gui": "airsleeve", "kiosk": "airsleeve-kiosk", "update": "airsleeve-update@*"}.get(req.query.get("unit"))
+    unit = {"airplay": "shairport-sync", "gui": "airsleeve", "kiosk": "airsleeve-kiosk", "music": "airsleeve-media", "update": "airsleeve-update@*"}.get(req.query.get("unit"))
     args = ["-u", unit] if unit else []
     _, out, _ = await sh("journalctl", "-b", "-n", "200", "--no-pager", "-o", "short", *args)
     return web.Response(text=out)
@@ -794,7 +956,7 @@ async def start(app):
     if not os.path.exists(f"{c.RUN}/kiosk.json"):  # keep it when only this server restarts: the screen still uses it
         A.write_kiosk()
     A.brightness()
-    app["tasks"] = [asyncio.create_task(t) for t in (A.dbus_loop(), A.refresh_loop(), A.device_loop())]
+    app["tasks"] = [asyncio.create_task(t) for t in (A.dbus_loop(), A.media_loop(), A.metadata_loop(), A.refresh_loop(), A.device_loop())]
 
 
 async def stop(app):
@@ -803,6 +965,8 @@ async def stop(app):
         q.put_nowait(None)
     for t in app["tasks"]:
         t.cancel()
+    if A.http:
+        await A.http.close()
 
 
 if __name__ == "__main__":
