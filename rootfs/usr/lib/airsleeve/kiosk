@@ -46,11 +46,26 @@ def run():
     os.execvp("labwc", ["labwc", "-C", f"{RT}/labwc", "-S", f"{os.path.abspath(__file__)} session"])
 
 
+def background(output, turn):
+    """The logo from the start of the system stays until the browser is there."""
+    try:
+        import splash
+        part = subprocess.run(["wlr-randr", "--output", output], stdout=subprocess.PIPE, text=True).stdout.split(f"{output} ", 1)[-1]
+        w, h = map(int, re.search(r"(\d+)x(\d+) px[^\n]*current", part).groups())
+        if turn in ("90", "270"):
+            w, h = h, w
+        splash.Screen(w, h).png(f"{RT}/background.png")
+        subprocess.Popen(["swaybg", "-o", output, "-i", f"{RT}/background.png", "-m", "center", "-c", "121110"])
+    except Exception as ex:     # only decoration
+        print("background:", ex)
+
+
 def session():
     e = os.environ
     subprocess.run(["wlr-randr", "--output", e["KIOSK_OUTPUT"], "--transform", e["KIOSK_TRANSFORM"]])
     for o in e["KIOSK_OFF"].split():
         subprocess.run(["wlr-randr", "--output", o, "--off"])
+    background(e["KIOSK_OUTPUT"], e["KIOSK_TRANSFORM"])
     import urllib.request
     for _ in range(60):
         try:

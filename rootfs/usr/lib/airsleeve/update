@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Updates in three steps: Pi OS, AirSleeve and shairport-sync. Runs as root in airsleeve-update@<mode>.
   check     only looks what is available
-  install   looks and installs, without restarting anything that is playing
+  install   installs what the last check found and leaves the rest alone, without restarting anything that is playing
   continue  used by install itself, to go on with the new version of this script
 The GUI follows status.json. What has to restart is left to the user."""
 import fcntl, json, os, re, shutil, socket, subprocess, sys, tarfile, time, urllib.request
@@ -50,11 +50,25 @@ def run(*a, check=True):
     return r.stdout
 
 
+last_saved = 0.0
+
+
+def progress(key, part):
+    """Part of this step that is done, from 0 to 1. Never goes back; written at most twice a second, to RAM."""
+    global last_saved
+    s = step(key)
+    s["progress"] = round(max(s.get("progress") or 0, min(1, part)), 3)
+    if time.monotonic() - last_saved > 0.5:
+        last_saved = time.monotonic()
+        save()
+
+
 def follow(args, line_seen):
     """Runs a command, copies its output to the log and passes on each line."""
     p = subprocess.Popen(args, env=ENV, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     for line in p.stdout:
-        print(line, end="", flush=True)
+        if not re.match(r"(dl|pm)status:|% ", line):     # only progress
+            print(line, end="", flush=True)
         line_seen(line.rstrip())
     return p.wait()
 
@@ -90,12 +104,16 @@ def os_packages():
     return re.findall(r"^Inst (\S+)", run(*APT, "-s", *UPGRADE), re.M)
 
 
-def os_check():
+def os_lists():
     os.makedirs(f"{RUN}/lists", exist_ok=True)
     try:
         run(*APT, "update")
     except Failed:
         raise Failed("Could not download the package lists. Is the player connected to the internet?")
+
+
+def os_check():
+    os_lists()
     n = len(os_packages())
     return {"available": n > 0, "installed": "Debian " + read("/etc/debian_version"), "count": n,
             "text": f"{n} package{'s' if n != 1 else ''} can be updated." if n else "Up to date."}
@@ -117,9 +135,18 @@ def hold_services(on):
 
 
 def os_install():
-    total, done = step("os")["count"], set()
+    note("os", "Getting the package lists.", progress=0.02)
+    os_lists()  # they were not kept after the check
+    total, done = len(os_packages()), set()
+    if not total:
+        return "Up to date."
 
     def seen(line):
+        m = re.match(r"(dl|pm)status:[^:]*:([\d.]+):", line)     # a third for downloading, the rest for installing
+        if m and m[1] == "pm" and step("os")["text"].startswith("Downloading"):
+            note("os", "Installing packages.")
+        if m:
+            progress("os", 0.05 + float(m[2]) / 100 * 0.3 if m[1] == "dl" else 0.35 + float(m[2]) / 100 * 0.65)
         m = re.match(r"Setting up (\S+)", line)
         if m:
             done.add(m[1])
@@ -128,7 +155,7 @@ def os_install():
     try:
         run("dpkg", "--configure", "-a")
         note("os", f"Downloading {total} package{'s' if total != 1 else ''}.")
-        rc = follow([*APT, "-y", *UPGRADE], seen)
+        rc = follow([*APT, "-o", "APT::Status-Fd=1", "-y", *UPGRADE], seen)
     finally:
         hold_services(False)
     run("apt-get", "clean")
@@ -151,7 +178,7 @@ def airsleeve_check():
 
 def airsleeve_install():
     v = step("airsleeve")["latest"]
-    note("airsleeve", f"Installing version {v}.")
+    note("airsleeve", f"Downloading version {v}.", progress=0.1)
     src = f"{RUN}/source"
     shutil.rmtree(src, ignore_errors=True)
     try:
@@ -160,6 +187,7 @@ def airsleeve_install():
             t.extractall(src, filter="data")
     except (OSError, tarfile.TarError):
         raise Failed("Could not download the new version.")
+    note("airsleeve", f"Installing version {v}.", progress=0.5)
     run("bash", f"{src}/airsleeve-{v}/install.sh", "--no-restart")
     shutil.rmtree(src)
     return f"Version {v} is installed."
@@ -188,6 +216,8 @@ def shairport_install():
     def seen(line):
         if line.startswith("> "):
             note("shairport", line[2:])
+        elif line.startswith("% "):
+            progress("shairport", int(line[2:]) / 100)
         elif line.startswith("! "):
             why.append(line[2:])
     if follow([f"{LIB}/build-shairport", s["latest"], s["nqptp"]], seen):
@@ -233,10 +263,10 @@ def install(keys):
     for k in keys:
         if not step(k)["available"]:
             continue
-        note(k, "Starting.", state="running")
+        note(k, "Starting.", state="running", progress=0)
         text = attempt(k, INSTALL[k])
         if text:
-            note(k, text, state="done", available=False)
+            note(k, text, state="done", available=False, progress=1)
             if k == "airsleeve":  # go on with the new version of this script
                 sys.stdout.flush()
                 os.execv(f"{LIB}/update", ["update", "continue"])
@@ -258,10 +288,17 @@ def main(mode):
         status = json.loads(read(f"{RUN}/status.json"))
         install(["shairport"])
     else:
-        status["state"] = "checking" if mode == "check" else "running"
-        check()
-        if mode == "install":
+        old = json.loads(read(f"{RUN}/status.json") or "{}")
+        if mode == "install" and any(s.get("available") for s in old.get("steps", [])):
+            status = {**old, "state": "running"}
+            for s in status["steps"]:
+                if s["available"]:
+                    s.update(state="waiting", text="Waiting.")
+            save()
             install(list(INSTALL))
+        else:
+            status["state"] = "checking"
+            check()
     shutil.rmtree(f"{RUN}/lists", ignore_errors=True)
     status["state"] = "failed" if any(s["state"] == "failed" for s in status["steps"]) else "checked" if mode == "check" else "done"
     save()

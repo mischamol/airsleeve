@@ -33,12 +33,28 @@ const ICONS = {
   folder: ["M4 6h5l2 2.500h8a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"],
   disk: ["M8 3h8v6H8zM6 9h12v9a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3zM11 6h.01M13.500 6h.01"],
   star: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z"], starred: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z", 1],
+  move: ["M12 3.500v17M3.500 12h17M9.500 6 12 3.500 14.500 6M9.500 18l2.500 2.500 2.500-2.500M6 9.500 3.500 12 6 14.500M18 9.500l2.500 2.500-2.500 2.500"],
   back: ["M14.500 5l-7 7 7 7"], go: ["M9.500 5l7 7-7 7"],
 };
 function icon(n) {
   const [d, f] = ICONS[n], s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS(s.namespaceURI, "path");
   s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", f ? "i f" : "i"); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", d); s.append(p);
   return s;
+}
+const folderName = () => folder.split("/").filter((x) => x !== "usb").at(-1).replace(/^nas$/, "Network share");
+// The names of the files show at once; the titles inside them follow when they have been read.
+async function fillAlbum(at, list, title, by) {
+  let songs; try { songs = await api("music/album?path=" + encodeURIComponent(at)); } catch { return; }
+  const same = (k) => { const v = [...new Set(songs.map((s) => s[k] || ""))]; return v.length === 1 ? v[0] : null; };
+  const artist = same("artist"), total = songs.reduce((a, s) => a + (s.length || 0), 0);
+  if (same("album")) title.textContent = same("album");
+  by.textContent = [artist ?? "Various artists", `${songs.length} song${songs.length === 1 ? "" : "s"}`, total ? Math.round(total / 60) + " min" : ""].filter(Boolean).join(" · ");
+  for (const b of list.querySelectorAll(".song")) {
+    const s = songs.find((x) => x.file === b.dataset.file);
+    if (!s?.title) continue;
+    b.children[1].replaceChildren(s.title, ...(artist === null && s.artist ? [h("small", {}, s.artist)] : []));
+    b.children[2].textContent = s.length ? time(s.length) : "";
+  }
 }
 let toastT;
 function toast(msg, bad) {
@@ -79,7 +95,7 @@ function connect() {
   es.addEventListener("player", (e) => { const old = P.error; P = JSON.parse(e.data); if (P.error && old !== undefined && P.error.n !== old?.n) toast(P.error.text, true); recv = performance.now(); if (tab === "player") drawPlayer(); });
   es.addEventListener("settings", (e) => { conf = JSON.parse(e.data); version ??= conf.version; mark(); if (tab !== "player" && !editing()) render(); });
   es.addEventListener("devices", () => { if (tab === "settings/output" && !editing()) render(); });
-  es.addEventListener("music", () => { if (tab.startsWith("music") && tab !== "music/search" && !editing()) render(); });
+  es.addEventListener("music", () => { if (tab.startsWith("music") && tab !== "music/search" && !editing() && !document.querySelector(".drag")) render(); });
   es.addEventListener("blank", (e) => { if (kiosk) $("#blank").hidden = !JSON.parse(e.data); });
   es.onerror = () => { if (P.running !== null) { P = { running: null }; if (tab === "player") drawPlayer(); } };
 }
@@ -186,9 +202,22 @@ async function askRestart(needs) {
   }
 }
 async function restart(r) {
+  if (r.path === "reboot" || r.path === "poweroff") goodbye(r.path);
   toast(r.busy);
-  await api("system/" + r.path, "POST", {});
+  try { await api("system/" + r.path, "POST", {}); } catch (e) { $("#bye").hidden = true; throw e; }
   if (r.done) toast(r.done);
+}
+// Covers the page while the Raspberry Pi goes off, and loads it again once it is back.
+function goodbye(path) {
+  const off = path === "poweroff";
+  $("#bye").replaceChildren(h("div", { class: "idle" }, h("img", { src: "/static/logo.svg", alt: "" }), h("h1", {}, off ? "Shutting down" : "Restarting"),
+    h("p", {}, off ? "Wait until the green light on the Raspberry Pi stops blinking before you unplug it." : "This page comes back by itself in about a minute.")));
+  $("#bye").hidden = false;
+  if (off) return;
+  let gone = false;
+  setInterval(async () => {
+    try { const r = await fetch("/api/player", { signal: AbortSignal.timeout(3000) }); if (r.ok && gone) { history.replaceState(null, "", "#player"); location.reload(); } } catch { gone = true; }
+  }, 3000);
 }
 const reminders = () => pending().map((k) => h("div", { class: "warn" }, h("span", {}, RESTART[k].note), button("Restart…", () => askRestart([k]), "primary")));
 function mark() { document.querySelectorAll("nav button").forEach((b, i) => b.classList.toggle("todo", TABS[i][0] === "settings" && pending().length > 0)); }
@@ -236,17 +265,76 @@ let folder = "", found = null, query = "";
 const play = act(async (what) => { await api("music/play", "POST", what); go("player"); });
 const entry = (ic, label, sub, fn, extra, on) => h("div", { class: "entry" }, h("button", { class: "pick", onclick: fn, ...(on ? { "aria-current": "true" } : {}) }, icon(ic), h("span", {}, label, sub ? h("small", {}, sub) : null)), extra);
 const starButton = (s, mine) => h("button", { class: "icon", "aria-label": mine ? `Remove ${s.name} from your stations` : `Add ${s.name} to your stations`, "aria-pressed": String(mine), onclick: act(async () => {
-  if (mine && tab === "music" && !(await ask("Remove station?", s.name, "Remove"))) return;
-  await api("music/stations" + (mine ? "/remove" : ""), "POST", s); await render(); }) }, icon(mine ? "starred" : "star"));
+  await api("music/stations" + (mine ? "/remove" : ""), "POST", s); toast(mine ? "Removed" : "Added to your stations"); await render(); }) }, icon(mine ? "starred" : "star"));
+
+// Covers in a grid. Without a picture: the first letters of the name, on a colour that belongs to that name.
+const initials = (name) => name.split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("") || "?";
+function picture(src, name, ic, cls = "") {
+  const hue = [...name].reduce((a, ch) => (a * 31 + ch.codePointAt(0)) % 360, 7);
+  const e = h("span", { class: "pic " + cls }, ic ? icon(ic) : h("b", {}, initials(name)));
+  if (!ic) e.style.background = `linear-gradient(145deg, hsl(${hue} 38% 40%), hsl(${(hue + 40) % 360} 42% 24%))`;
+  if (src) { const img = h("img", { alt: "", loading: "lazy", decoding: "async", src }); img.onerror = () => img.remove(); e.append(img); }
+  return e;
+}
+const tile = (pic, name, sub, fn, on) => h("button", { class: "tile", onclick: fn, ...(on ? { "aria-current": "true" } : {}) }, pic, h("span", {}, name, sub ? h("small", {}, sub) : null));
+const logoOf = (s, cls) => picture(s.logo ? `/api/music/logo?id=${s.id}&v=${s.logo}` : null, s.name, null, "logo " + (cls || ""));
+
+// Changing the order: drag a tile by its handle. The page scrolls along at the edges.
+function draggable(grid, done) {
+  grid.addEventListener("pointerdown", (e) => {
+    const t = e.target.closest(".grip")?.closest(".tile");
+    if (!t) return;
+    e.preventDefault(); grid.setPointerCapture(e.pointerId); t.classList.add("drag");
+    let x = e.clientX, y = e.clientY;
+    const main = $("#main"), place = () => {
+      const over = document.elementsFromPoint(x, y).map((o) => o.closest?.(".tile")).find((o) => o && o !== t && o.parentNode === grid);
+      if (!over) return;
+      const all = [...grid.children];
+      all.indexOf(over) > all.indexOf(t) ? over.after(t) : over.before(t);
+    };
+    const scroll = setInterval(() => { const r = main.getBoundingClientRect(), d = y < r.top + 70 ? -12 : y > r.bottom - 70 ? 12 : 0; if (d) { main.scrollTop += d; place(); } }, 16);
+    const move = (m) => { x = m.clientX; y = m.clientY; place(); };
+    const end = () => { clearInterval(scroll); t.classList.remove("drag"); grid.removeEventListener("pointermove", move); grid.removeEventListener("pointerup", end); grid.removeEventListener("pointercancel", end); done([...grid.children]); };
+    grid.addEventListener("pointermove", move); grid.addEventListener("pointerup", end); grid.addEventListener("pointercancel", end);
+  });
+}
+let arranging = false, stationUrl = "";
+const openFolder = (p) => { folder = p; $("#main").dataset.tab = ""; if (tab === "music/files") render(); else go("music/files"); };
 const pages = {
   async music() {
-    const [st, b] = await Promise.all([api("music/stations"), api("music/browse")]);
-    return [card("Radio", st.length ? st.map((s) => entry("radio", s.name, s.info, () => play({ kind: "radio", ...s }), starButton(s, true), P.kind === "radio" && [P.title, P.artist, P.album].includes(s.name))) : h("p", { class: "note" }, "You have no stations yet."),
-        h("div", { class: "btns" }, button("Find a station", () => go("music/search")))),
-      card("Files", b.places.map((p) => entry(p.kind === "usb" ? "disk" : "network", p.name, p.kind === "usb" ? "USB" : b.nas, () => { folder = p.path; go("music/files"); })),
+    // An update leaves the music service on the old version for as long as it plays.
+    const [st, b, opt] = await Promise.all([api("music/stations"), api("music/browse"), api("music/options").catch(() => null)]);
+    if (!st.length) arranging = false;
+    const playing = (s) => P.kind === "radio" && [P.title, P.artist, P.album].includes(s.name);
+    const grid = h("div", { class: "grid" }, st.map((s) => {
+      const t = tile(logoOf(s), s.name, "", () => (arranging ? ((stationUrl = s.url), go("music/station")) : play({ kind: "radio", ...s })), !arranging && playing(s));
+      t.dataset.url = s.url;
+      if (arranging) t.firstChild.append(h("i", { class: "grip", title: "Drag to change the order" }, icon("move")));
+      return t;
+    }));
+    if (arranging) draggable(grid, act(async (tiles) => { const urls = tiles.map((t) => t.dataset.url); if (urls.join() !== st.map((s) => s.url).join()) await api("music/stations/order", "POST", { urls }); await render(); }));
+    return [h("section", {}, h("div", { class: "bar2" }, h("h2", {}, "Radio"), st.length && opt ? button(arranging ? "Done" : "Edit", () => { arranging = !arranging; render(); }, arranging ? "primary" : "") : null, arranging ? null : button("Find a station", () => go("music/search"))),
+        arranging ? h("p", { class: "note" }, "Drag a station by its handle to move it. Choose a station to change its name or logo, or to remove it.") : null,
+        st.length ? grid : h("p", { class: "note" }, "You have no stations yet."), opt ? null : h("p", { class: "note" }, "An update is installed. Editing stations is possible once the music has stopped.")),
+      card("Files", b.places.map((p) => entry(p.kind === "usb" ? "disk" : "network", p.name, p.kind === "usb" ? "USB" : b.nas, () => openFolder(p.path))),
         b.problem ? h("p", { class: "note" }, b.problem) : null,
         b.places.length || b.problem ? null : h("p", { class: "note" }, "Connect a USB disk, or add a network share."),
-        h("div", { class: "btns" }, button(b.nas ? "Share settings" : "Add a network share", () => go("settings/share"))))];
+        h("div", { class: "btns" }, button(b.nas ? "Share settings" : "Add a network share", () => go("settings/share")))),
+      opt ? card("", sw("Look up covers for radio", opt.covers, act(async (on) => { await api("music/options", "POST", { covers: on }); render(); }), "If a station does not send the cover of a song, artist and title are looked up in the iTunes Store.")) : null];
+  },
+  async "music/station"() {
+    const st = await api("music/stations"), i = st.findIndex((x) => x.url === stationUrl), s = st[i];
+    if (!s) { go("music"); return []; }
+    const file = h("input", { type: "file", accept: "image/jpeg,image/png,image/gif,image/webp", hidden: true, onchange: act(async (e) => {
+      const f = new FormData(); f.append("file", e.target.files[0]); await api("music/stations/logo?url=" + encodeURIComponent(s.url), "POST", f); toast("Logo added"); render(); }) });
+    const from = h("input", { type: "text", id: "st-logo", maxLength: 1000, autocomplete: "off", autocapitalize: "none", placeholder: "https://" });
+    const move = (d) => act(async () => { const urls = st.map((x) => x.url); urls.splice(i + d, 0, ...urls.splice(i, 1)); await api("music/stations/order", "POST", { urls }); await render(); });
+    return [h("div", { class: "album" }, logoOf(s), h("div", {}, h("h2", {}, s.name), h("p", { class: "note" }, s.info), h("p", { class: "note" }, `Number ${i + 1} of ${st.length}`),
+        h("div", { class: "btns" }, h("button", { disabled: i === 0, onclick: move(-1) }, "Move forward"), h("button", { disabled: i === st.length - 1, onclick: move(1) }, "Move back")))),
+      card("Name", h("div", { class: "row full" }, h("input", { type: "text", "aria-label": "Name", value: s.name, maxLength: 100, autocomplete: "off", onkeydown: (e) => e.key === "Enter" && e.target.blur(), onchange: act(async (e) => { await api("music/stations/rename", "POST", { url: s.url, name: e.target.value }); toast("Saved"); render(); }) }))),
+      card("Logo", kiosk ? h("p", { class: "note" }, "Choose a picture from a computer or phone, or enter its address here.") : h("div", { class: "btns" }, file, button("Choose a picture", () => file.click(), "primary"), s.logo ? button("Remove logo", async () => { await api("music/stations/logo?url=" + encodeURIComponent(s.url), "POST", {}); render(); }) : null),
+        h("div", { class: "row" }, h("div", {}, h("label", { for: "st-logo" }, "Address of a picture")), h("div", { class: "rng" }, from, button("Get", async () => { toast("Getting the picture…"); await api(`music/stations/logo?url=${encodeURIComponent(s.url)}&from=${encodeURIComponent(from.value.trim())}`, "POST", {}); toast("Logo added"); render(); })))),
+      h("div", { class: "btns" }, button("Remove station", async () => { if (await ask("Remove station?", s.name, "Remove")) { await api("music/stations/remove", "POST", { url: s.url }); go("music"); } }, "danger"))];
   },
   async "music/search"() {
     const st = await api("music/stations"), mine = (s) => st.some((x) => x.url === s.url);
@@ -260,10 +348,16 @@ const pages = {
   },
   async "music/files"() {
     let b; try { b = await api("music/browse?path=" + encodeURIComponent(folder)); } catch (e) { return [h("p", { class: "note" }, e.message)]; }
-    const any = b.dirs.length || b.files.length;
-    return [any ? h("div", { class: "btns" }, button("Play all", () => play({ kind: "files", path: folder, folder: true }), "primary"), button("Shuffle", () => play({ kind: "files", path: folder, folder: true, shuffle: true }))) : h("p", { class: "note" }, "There is no music in this folder."),
-      any ? card("", b.dirs.map((d) => entry("folder", d, "", () => { folder += "/" + d; $("#main").dataset.tab = ""; render(); })),
-        b.files.map((f) => entry("note", f.replace(/\.[^.]+$/, ""), "", () => play({ kind: "files", path: folder + "/" + f })))) : null];
+    const at = folder, name = folderName(), song = (f, i) => h("button", { class: "pick song", "data-file": f, onclick: () => play({ kind: "files", path: at + "/" + f }), ...(P.kind === "files" && P.path === at + "/" + f ? { "aria-current": "true" } : {}) },
+      h("i", {}, String(i + 1)), h("span", {}, f.replace(/\.[^.]+$/, "").replace(/^\d{1,3}[ ._-]+(?=\S)/, "")), h("small", {}));
+    if (!b.dirs.length && !b.files.length) return [h("p", { class: "note" }, "There is no music in this folder.")];
+    const url = (p, big) => "/api/music/cover?path=" + encodeURIComponent(p) + (big ? "&big=1" : "");
+    const list = b.files.length ? card("", b.files.map(song)) : null, by = h("p", { class: "note" });
+    const title = h("h2", {}, name);
+    if (list) fillAlbum(at, list, title, by);
+    return [b.dirs.length ? h("div", { class: "btns" }, button("Play all", () => play({ kind: "files", path: at, folder: true }), "primary"), button("Shuffle", () => play({ kind: "files", path: at, folder: true, shuffle: true }))) : null,
+      b.dirs.length ? h("div", { class: "grid" }, b.dirs.map((d) => tile(picture(url(at + "/" + d), d, "folder"), d, "", () => openFolder(at + "/" + d)))) : null,
+      list && !b.dirs.length ? h("div", { class: "album" }, picture(url(at, true), name, "note"), h("div", {}, title, by)) : null, list];
   },
   async "settings/share"() {
     const s = await api("share"), F = (id, label, help, value, type = "text") => h("div", { class: "row" }, h("div", {}, h("label", { for: id }, label), help ? h("small", {}, help) : null),
@@ -347,10 +441,11 @@ const pages = {
     upShown = JSON.stringify(u);
     if (busy) sessionStorage.updating = "1";
     return [card("Updates", h("ol", { class: "steps" }, steps.map((s) => h("li", { class: s.state || "" }, h("div", {}, s.name,
-        h("small", {}, s.state === "waiting" ? "Waiting." : s.text)), h("span", {}, { running: "Busy", available: "New", current: "Up to date", done: "Updated", failed: "Failed" }[s.state] || "")))),
+        h("small", {}, s.state === "waiting" ? "Waiting." : s.text), s.state === "running" && u.state === "running" ? h("div", { class: "bar", role: "progressbar", "aria-valuenow": String(Math.round((s.progress || 0) * 100)) }, Object.assign(h("i"), { style: `width:${(s.progress || 0) * 100}%` })) : null),
+        h("span", {}, s.state === "running" && u.state === "running" ? Math.round((s.progress || 0) * 100) + "%" : { running: "Busy", available: "New", current: "Up to date", done: "Updated", failed: "Failed" }[s.state] || "")))),
       h("div", { class: "btns" }, busy ? h("button", { disabled: true }, u.state === "checking" ? "Checking…" : "Updating…")
-        : found ? [button("Update now", () => update(u), "primary"), button("Check again", () => startUpdate("check"))] : button("Check for updates", () => startUpdate("check"), "primary"))),
-      h("p", { class: "note" }, "Updates run in this order. Building shairport-sync can take a long time. Music keeps playing, and nothing restarts until you choose to.")];
+        : found ? [button(found === 1 ? "Update " + u.steps.find((s) => s.available).name : `Install ${found} updates`, () => update(u), "primary"), button("Check again", () => startUpdate("check"))] : button("Check for updates", () => startUpdate("check"), "primary"))),
+      h("p", { class: "note" }, "Only parts with a new version are updated, in this order. Building shairport-sync can take a long time. Music keeps playing, and nothing restarts until you choose to.")];
   },
   async "settings/status"() {
     const s = await api("system");
@@ -413,7 +508,7 @@ const TABS = [["player", "Player", "note"], ["music", "Music", "music"], ["dsp",
 const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and volume"], ["settings/airplay", "AirPlay", "airplay", "Name, password and protocol"],
   ["settings/share", "Network share", "folder", "Music on your NAS or computer"],
   ["settings/screen", "Screen", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
-  ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["music/search", "Find a station"], ["music/files", "Files"]];
+  ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["music/search", "Find a station"], ["music/station", "Edit station"], ["music/files", "Files"]];
 let seq = 0;
 const render = act(async () => {
   document.querySelectorAll("nav button").forEach((b, i) => (TABS[i][0] === tab.split("/")[0] ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -425,7 +520,7 @@ const render = act(async () => {
   const m = $("#main"), y = m.dataset.tab === t ? m.scrollTop : 0;
   m.dataset.tab = t;
   const sub = SUBS.find((x) => x[0] === t);
-  m.replaceChildren(h("div", { class: "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back", onclick: up }, icon("back")), h("h1", {}, t === "music/files" ? folder.split("/").filter((x) => x !== "usb").at(-1).replace(/^nas$/, "Network share") : sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat().filter(Boolean)));
+  m.replaceChildren(h("div", { class: ["music", "music/files"].includes(t) ? "page broad" : "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back", onclick: up }, icon("back")), h("h1", {}, t === "music/files" ? folderName() : sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat().filter(Boolean)));
   m.scrollTop = y;
 });
 function up() {
@@ -433,7 +528,7 @@ function up() {
   if (tab === "music/files" && at.length > (at[0] === "usb" ? 2 : 1)) { folder = at.slice(0, -1).join("/"); $("#main").dataset.tab = ""; return render(); }
   go(tab.split("/")[0]);
 }
-function go(t) { if (t === "music/files" && !folder) t = "music"; tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
+function go(t) { if ((t === "music/files" && !folder) || (t === "music/station" && !stationUrl)) t = "music"; if (!t.startsWith("music")) arranging = false; tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
 $("#nav").append(...TABS.map(([id, label, ic]) => h("button", { onclick: () => go(id) }, icon(ic), label)));
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && [...TABS, ...SUBS].some((x) => x[0] === t)) go(t); });
 
@@ -480,5 +575,5 @@ if (kiosk) {
   }, 5000);
 }
 const start = location.hash.slice(1);
-if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = start === "music/files" ? "music" : start;
+if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = ["music/files", "music/station"].includes(start) ? "music" : start;
 render(); connect();

@@ -33,7 +33,7 @@ apt-get purge -y -qq --autoremove $(dpkg-query -W -f='${db:Status-Abbrev}${Packa
   | grep -vE '^gcc-[0-9]+-base$') >/dev/null
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends $(cat /root/deps.txt) libsndfile1 alsa-utils avahi-daemon rsync libcap2-bin \
-  python3-aiohttp python3-dbus-fast labwc wlr-randr chromium ffmpeg cifs-utils fonts-inter fonts-droid-fallback libgl1-mesa-dri >/dev/null
+  python3-aiohttp python3-dbus-fast labwc wlr-randr chromium ffmpeg cifs-utils swaybg fonts-inter fonts-droid-fallback libgl1-mesa-dri >/dev/null
 rm -f /usr/sbin/policy-rc.d
 IN
 systemd-nspawn -q --resolv-conf=replace-host -D $M bash /root/in.sh
@@ -48,7 +48,7 @@ install -m644 "$L/log2ram.conf" $M/etc/log2ram.conf; install -m644 "$L/log2ram.l
 sed -i 's/^SIZE=.*/SIZE=64M/; s/^#NOTIFICATION=true/NOTIFICATION=false/' $M/etc/log2ram.conf
 rm -rf "$L"
 rsync -rl --chmod=D755,F644 "$SRC/rootfs/" $M/
-chmod 755 $M/usr/lib/airsleeve/{genconf,helper,kiosk,server.py,compile,build-shairport,update,media.py,usb}; chmod 440 $M/etc/sudoers.d/airsleeve
+chmod 755 $M/usr/lib/airsleeve/{genconf,helper,kiosk,server.py,compile,build-shairport,update,media.py,usb,splash.py}; chmod 440 $M/etc/sudoers.d/airsleeve
 echo "AirSleeve $IMAGE_VERSION" > $M/etc/airsleeve-release
 
 cat > $M/root/in.sh <<'IN'
@@ -61,7 +61,7 @@ useradd -r -M -d /run/airsleeve-kiosk -s /usr/sbin/nologin -U -G video,render,in
 setcap cap_net_bind_service=+ep /usr/bin/nqptp
 visudo -cq
 # On
-systemctl enable -q nqptp shairport-sync airsleeve airsleeve-media airsleeve-kiosk airsleeve-firstboot avahi-daemon log2ram log2ram-daily.timer
+systemctl enable -q nqptp shairport-sync airsleeve airsleeve-media airsleeve-kiosk airsleeve-splash airsleeve-goodbye airsleeve-firstboot avahi-daemon log2ram log2ram-daily.timer
 systemctl set-default -q multi-user.target
 # Off: periodic writers and services a player does not need
 # (masked, because systemd re-enables disabled services on first boot)
@@ -77,6 +77,7 @@ sed -i 's/\(\sext4\s\+\)defaults,noatime/\1defaults,noatime,commit=120/' /etc/fs
 # Boot configuration for HATs
 printf '# Managed by AirSleeve (Settings > Output).\ndtoverlay=\n' > /boot/firmware/airsleeve.txt
 grep -q '^include airsleeve.txt' /boot/firmware/config.txt || printf '\n[all]\ninclude airsleeve.txt\n' >> /boot/firmware/config.txt
+grep -q '^disable_splash=' /boot/firmware/config.txt || printf '\n[all]\ndisable_splash=1\n' >> /boot/firmware/config.txt  # no rainbow before our own logo
 sed -i 's/console=tty1/console=tty3 quiet loglevel=3 vt.global_cursor_default=0 consoleblank=0/' /boot/firmware/cmdline.txt
 # Check that every overlay in the HAT list exists
 python3 - <<'P'

@@ -1,17 +1,18 @@
 #!/usr/bin/python3
 """Plays internet radio and local files through shairport-sync. A service of its own, so that updating
 or restarting the GUI does not stop the music. The GUI talks to it over a socket in /run."""
-import asyncio, json, logging, os, random, re, signal, sys, time, urllib.parse
+import asyncio, hashlib, json, logging, os, random, re, signal, sys, time, urllib.parse
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
 import raop
+from collections import OrderedDict
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 log = logging.getLogger("media")
 RUN = os.environ.get("AIRSLEEVE_MEDIA", "/run/airsleeve-media")
 ROOT = os.path.realpath(os.environ.get("AIRSLEEVE_MUSIC", "/run/airsleeve-music"))
-STATIONS = f"{c.STATE}/radio.json"
+STATIONS, LOGOS, OPTIONS = f"{c.STATE}/radio.json", f"{c.STATE}/logos", f"{c.STATE}/music.json"
 SECOND = raop.RATE * 4                       # bytes of PCM
 AUDIO = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff", ".wma", ".ape", ".wv", ".dsf", ".dff", ".mpc"}
 DIRECTORY = [f"https://{h}.api.radio-browser.info/json/stations/search" for h in ("all", "de1", "de2", "fi1")]
@@ -21,17 +22,28 @@ CODECS = {"mp3float": "MP3", "wavpack": "WavPack", "vorbis": "Vorbis", "opus": "
 natural = lambda s: [int(x) if x.isdigit() else x.casefold() for x in re.split(r"(\d+)", s)]
 
 
-async def out_of(*args, limit=8 << 20, timeout=20):
+async def out_of(*args, limit=8 << 20, timeout=20, data=None):
     """Output of a command, or b'' if it fails."""
-    p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+    p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE if data else asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                                              stderr=asyncio.subprocess.DEVNULL, limit=limit)
     try:
+        async def feed():
+            try:
+                p.stdin.write(data)
+                await p.stdin.drain()
+                p.stdin.close()
+            except OSError:
+                pass            # it did not want all of it
+
         async def everything():
             d = b""
             while len(d) < limit and (more := await p.stdout.read(1 << 16)):
                 d += more
             return d
+        feeding = data and asyncio.create_task(feed())
         d = await asyncio.wait_for(everything(), timeout)
+        if feeding:
+            feeding.cancel()
         return d if len(d) < limit else b""
     except asyncio.TimeoutError:
         return b""
@@ -268,9 +280,9 @@ class Radio(Source):
             text = raw.decode()
         except UnicodeDecodeError:
             text = raw.decode("cp1252", "replace")
-        m = re.search(r"StreamTitle='(.*?)';(?:\s*\w+=|$)", text, re.S) or re.search(r"StreamTitle='(.*?)';", text, re.S)
-        if m:
-            self.on_title(m[1].strip())
+        get = lambda k: (re.search(rf"{k}='(.*?)';(?:\s*\w+=|$)", text, re.S) or re.search(rf"{k}='(.*?)';", text, re.S) or ["", None])[1]
+        if (title := get("StreamTitle")) is not None:
+            self.on_title(title.strip(), (get("StreamUrl") or "").strip())
 
 
 # ---- Player ----
@@ -282,6 +294,7 @@ class Player:
         self.shuffle, self.loop = False, "Off"
         self.station, self.info, self.art, self.quality = None, {}, None, ""
         self.start_pos, self.start_frame, self.frames = 0.0, 0, 0
+        self.heard = None       # last title and picture of the station
         self.volume = None      # set while paused, for when it goes on
         self.error, self.version, self.changed = None, 0, asyncio.Event()
         self.task, self.lock, self.bad, self.detail = None, asyncio.Lock(), 0, None
@@ -310,7 +323,7 @@ class Player:
                 "album": i.get("album", ""), "length": i.get("length", 0), "quality": self.quality or i.get("quality", ""), "position": self.position(), "at": time.time(),
                 "art": self.art and self.art[0], "shuffle": ("On" if self.shuffle else "Off") if self.kind == "files" else "Not Available",
                 "loop": self.loop if self.kind == "files" else "Not Available", "volume": self.volume, "error": self.error,
-                "station": self.station and self.station["url"], "path": self.path(), "sources": self.sources, "stations": len(stations.list)}
+                "station": self.station and self.station["url"], "path": self.path(), "sources": self.sources, "stations": stations.version}
 
     def path(self):
         return os.path.relpath(self.queue[self.order[self.at]], ROOT) if self.kind == "files" and self.queue else None
@@ -326,14 +339,43 @@ class Player:
             self.quality = text
             self.touch()
 
-    def _title(self, text):
+    def _title(self, text, image=""):
         """A new title in the radio stream; it belongs to sound that is still in the buffer."""
+        if (text, image) == self.heard:
+            return
+        before, self.heard = self.heard, (text, image)
+        station = self.station
+
         def show():
-            if self.kind == "radio":
-                artist, dash, title = text.partition(" - ")
-                self.info = {"title": (title if dash else text) or self.station["name"], "artist": artist if dash else "", "album": self.station["name"] if text and artist != self.station["name"] else ""}
+            if self.kind == "radio" and self.station is station and self.heard == (text, image):
+                artist, title = song(text)
+                self.info = {"title": title or station["name"], "artist": artist, "album": station["name"] if title and artist != station["name"] else ""}
                 self.touch()
+                # A picture that stays the same from song to song is a logo, not a cover.
+                fixed = "logo" in image.lower() or bool(before and before[1] == image)
+                if self.detail:
+                    self.detail.cancel()
+                self.detail = asyncio.create_task(self._song_art(artist, title, image, fixed))
         asyncio.get_running_loop().call_later((len(self.src.buf) / SECOND if self.src else 0) + raop.LATENCY / raop.RATE, show)
+
+    async def _song_art(self, artist, title, image, fixed):
+        """Cover of this song: sent by the station, or else looked up. Without one, the logo of the station."""
+        logo = stations.logo(self.station["url"])
+        self._show_art(logo)
+        sent = image if re.search(r"^https?://\S+\.(jpe?g|png)(\?\S*)?$", image, re.I) else ""
+        name = self.station["name"].casefold()
+        data = await download(sent) if sent and not fixed else None
+        if not data and options["covers"] and artist and title and artist.casefold() not in name and name not in artist.casefold():
+            data = await find_cover(artist, title)
+        if not data and sent and not logo:
+            data = await download(sent)
+        if data:
+            self._show_art(data)
+
+    def _show_art(self, data):
+        if data != (self.art and self.art[1]):
+            self.art = (f"m{time.time_ns():x}", data) if data and picture(data) else None
+            self.touch()
 
     def _describe(self, delay=0.0):
         """Looks up title and cover in the background."""
@@ -346,8 +388,9 @@ class Player:
             await asyncio.sleep(delay)
         if self.kind == "radio":
             self.info, self.art, self.quality = {"title": self.station["name"]}, None, ""
+            self.heard = None
             self.touch()
-            data = await icon(self.station.get("icon"))
+            data = stations.logo(self.station["url"]) or await to_logo(await download(self.station.get("icon")))
         else:
             path = self.queue[self.order[self.at]]
             self.info, self.art = {"title": os.path.splitext(os.path.basename(path))[0], "album": os.path.basename(os.path.dirname(path))}, None
@@ -613,17 +656,71 @@ async def cover(path):
                                 "-c:v", "copy", "-frames:v", "1", "-f", "image2pipe", "-")
 
 
-async def icon(url):
+async def download(url, most=4 << 20):
+    """A picture from the internet, or None."""
     if not url:
         return None
     try:
         async with ClientSession(timeout=ClientTimeout(total=10), headers=UA) as http, http.get(url) as r:
             d = b""
-            while r.status == 200 and len(d) < 1 << 20 and (more := await r.content.read(1 << 16)):
+            while r.status == 200 and len(d) < most and (more := await r.content.read(1 << 16)):
                 d += more
-            return d
+            return d if 0 < len(d) < most else None
     except (ClientError, OSError, asyncio.TimeoutError, ValueError):
         return None
+
+
+def song(text):
+    """Artist and title from what the station sends, usually 'Artist - Title'."""
+    m = re.search(r'title="([^"]*)"', text)      # some networks send fields instead
+    if m:
+        a = re.search(r'artist="([^"]*)"', text)
+        return a[1].strip() if a else "", m[1].strip()
+    artist, dash, title = text.partition(" - ")
+    return (artist.strip(), title.strip()) if dash else ("", text.strip())
+
+
+plain = lambda s: re.sub(r"\W+", "", re.split(r"\s*[(\[]|\s+(?:feat|ft)\b", s, flags=re.I)[0].casefold())
+covers = OrderedDict()
+
+
+def pick_cover(found, artist, title):
+    """The first result that really is this song, or None."""
+    for x in found:
+        a, t = plain(x.get("artistName", "")), plain(x.get("trackName", ""))
+        if a and t and t == plain(title) and (a in plain(artist) or plain(artist) in a) and x.get("artworkUrl100"):
+            return x["artworkUrl100"].replace("100x100", "600x600")
+
+
+async def find_cover(artist, title):
+    """Asks the public search of the iTunes Store, with only the artist and title."""
+    key = plain(artist), plain(title)
+    if not all(key):
+        return None
+    if key not in covers:
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=8), headers=UA) as http, http.get(
+                    "https://itunes.apple.com/search", params={"term": f"{artist} {title}", "media": "music", "entity": "song", "limit": "10"}) as r:
+                if r.status != 200:
+                    return None
+                found = (await r.json(content_type=None)).get("results", [])
+        except (ClientError, OSError, asyncio.TimeoutError, ValueError):
+            return None
+        covers[key] = await download(pick_cover(found, artist, title))
+        while len(covers) > 30:
+            covers.popitem(last=False)
+    return covers[key]
+
+
+async def to_logo(data):
+    """Any picture as a JPEG of at most 400 pixels, on white if it is transparent. None if it is not a picture."""
+    kinds = (b"\xff\xd8", b"\x89PNG", b"GIF8", b"RIFF", b"\0\0\1\0")
+    if not data or not data.startswith(kinds):
+        return None
+    return await out_of("ffmpeg", "-v", "quiet", "-protocol_whitelist", "pipe", *(["-f", "ico"] if data[:4] == b"\0\0\1\0" else []), "-i", "pipe:0", "-filter_complex",
+                        "[0:v:0]scale='min(400,iw)':'min(400,ih)':force_original_aspect_ratio=decrease,format=rgba,split[a][b];"
+                        "[a]drawbox=c=white:replace=1:t=fill[c];[c][b]overlay=format=auto,format=yuvj420p",
+                        "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-", data=data) or None
 
 
 # ---- Files ----
@@ -693,6 +790,7 @@ def station(d):
 
 class Stations:
     def __init__(self):
+        self.version = 0
         try:
             self.list = json.loads(c._read(STATIONS))
         except ValueError:
@@ -700,7 +798,61 @@ class Stations:
 
     def save(self):
         c.write_atomic(STATIONS, json.dumps(self.list, indent=1, ensure_ascii=False), 0o644)
+        self.changed()
+
+    def changed(self):
+        self.version += 1
         player.touch()
+
+    @staticmethod
+    def file(url):
+        return f"{LOGOS}/{hashlib.sha1(url.encode()).hexdigest()[:16]}.jpg"
+
+    def logo(self, url):
+        try:
+            with open(self.file(url), "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def view(self):
+        def stamp(url):
+            try:
+                return os.stat(self.file(url)).st_mtime_ns // 10**6
+            except OSError:
+                return 0
+        return [{**s, "id": self.file(s["url"])[-20:-4], "logo": stamp(s["url"])} for s in self.list]
+
+    def find(self, url):
+        s = next((s for s in self.list if s["url"] == url), None)
+        if not s:
+            raise c.Invalid("This station is no longer in your list")
+        return s
+
+    def set_logo(self, url, data):
+        p = self.file(url)
+        if data:
+            os.makedirs(LOGOS, exist_ok=True)
+            with open(p + ".new", "wb") as f:
+                f.write(data)
+            os.replace(p + ".new", p)
+        elif os.path.exists(p):
+            os.unlink(p)
+        self.changed()
+
+    async def fetch_logos(self, which=None):
+        """Gets logos that are not there yet; the card is only written when one is found."""
+        for s in list(which or self.list):
+            if s.get("icon") and not os.path.exists(self.file(s["url"])):
+                data = await to_logo(await download(s["icon"]))
+                if data and s in self.list:
+                    self.set_logo(s["url"], data)
+
+
+def background(coro):
+    t = asyncio.create_task(coro)
+    running.add(t)
+    t.add_done_callback(running.discard)
 
 
 async def search(q):
@@ -735,6 +887,7 @@ async def search(q):
 routes = web.RouteTableDef()
 player: Player = None
 stations: Stations = None
+options = {"covers": True}
 
 
 @web.middleware
@@ -810,7 +963,7 @@ async def browse(req):
 
 @routes.get("/stations")
 async def get_stations(req):
-    return web.json_response(stations.list)
+    return web.json_response(stations.view())
 
 
 @routes.post("/stations")
@@ -821,15 +974,112 @@ async def add_station(req):
     if all(x["url"] != s["url"] for x in stations.list):
         stations.list.append(s)
         stations.save()
-    return web.json_response(stations.list)
+        background(stations.fetch_logos([s]))
+    return web.json_response(stations.view())
 
 
-@routes.post("/stations/remove")
-async def remove_station(req):
-    url = (await req.json())["url"]
-    stations.list = [s for s in stations.list if s["url"] != url]
+@routes.post("/stations/{action:remove|rename|order}")
+async def edit_station(req):
+    d, a = await req.json(), req.match_info["action"]
+    if a == "order":
+        place = {u: i for i, u in enumerate(d["urls"])}
+        stations.list.sort(key=lambda s: place.get(s["url"], len(place)))
+    elif a == "rename":
+        name = str(d["name"]).strip()[:100]
+        if not name:
+            raise c.Invalid("Enter a name")
+        stations.find(d["url"])["name"] = name
+    else:
+        stations.list.remove(stations.find(d["url"]))
+        stations.set_logo(d["url"], None)
     stations.save()
-    return web.json_response(stations.list)
+    return web.json_response(stations.view())
+
+
+@routes.post("/stations/logo")
+async def set_logo(req):
+    """The picture itself as body, or its address in 'from'. Neither: back to no logo."""
+    url, source = stations.find(req.query["url"])["url"], req.query.get("from")
+    data = await download(web_url(source)) if source else await req.read()
+    if source and not data:
+        raise c.Invalid("There is no picture at this address")
+    logo = await to_logo(data)
+    if data and not logo:
+        raise c.Invalid("This is not a picture that can be used. Choose a JPEG, PNG, GIF or WebP file.")
+    stations.set_logo(url, logo)
+    return web.json_response(stations.view())
+
+
+@routes.get("/stations/logo/{id:[0-9a-f]{16}}")
+async def get_logo(req):
+    p = f"{LOGOS}/{req.match_info['id']}.jpg"
+    if not os.path.exists(p):
+        raise web.HTTPNotFound()
+    return web.FileResponse(p)
+
+
+@routes.get("/options")
+async def get_options(req):
+    return web.json_response(options)
+
+
+@routes.post("/options")
+async def set_options(req):
+    options["covers"] = bool((await req.json())["covers"])
+    c.write_atomic(OPTIONS, json.dumps(options), 0o644)
+    return web.json_response(options)
+
+
+# Covers of folders, small and only in RAM
+small, busy = OrderedDict(), asyncio.Semaphore(2)
+
+
+def first_song(rel, depth=2):
+    """A song to take the cover of this folder from; if it only has folders, from one of those."""
+    l = listing(rel)
+    if l["files"]:
+        return f"{inside(rel)}/{l['files'][0]}"
+    for d in l["dirs"][:3] if depth else []:
+        if p := first_song(f"{rel}/{d}", depth - 1):
+            return p
+
+
+@routes.get("/cover")
+async def folder_cover(req):
+    rel = req.query["path"]
+    size = 800 if req.query.get("big") else 320
+    if (rel, size) not in small:
+        async with busy:
+            song_file = await disk(first_song, rel)
+            data = await cover(song_file) if song_file else None
+            small[rel, size] = data and picture(data) and await out_of(
+                "ffmpeg", "-v", "quiet", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-vf", f"scale={size}:{size}:force_original_aspect_ratio=increase,crop={size}:{size},format=yuvj420p",
+                "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-", data=data)
+        while len(small) > 400:
+            small.popitem(last=False)
+    if not small[rel, size]:
+        raise web.HTTPNotFound()
+    return web.Response(body=small[rel, size], content_type="image/jpeg")
+
+
+@routes.get("/album")
+async def album(req):
+    """Titles of the songs in a folder, in the order of the files."""
+    rel, limit = req.query["path"], asyncio.Semaphore(3)
+    files = (await disk(listing, rel))["files"][:200]
+
+    async def one(f):
+        async with limit:
+            return {"file": f, **(await tags(f"{inside(rel)}/{f}") or {})}
+    key = rel, tuple(files)
+    if key not in albums:
+        albums[key] = await asyncio.gather(*map(one, files))
+        while len(albums) > 30:
+            albums.popitem(last=False)
+    return web.json_response(albums[key])
+
+
+albums = OrderedDict()
 
 
 @routes.get("/search")
@@ -849,6 +1099,7 @@ async def watch():
         now = places()
         if now != player.sources:
             player.sources = now
+            small.clear(), albums.clear()      # another disk may have the same name
             player.touch()
         if not player.kind and stamp() != began:
             log.info("updated, restarting")
@@ -860,6 +1111,11 @@ async def start(app):
     global player, stations
     stations, player = Stations(), Player()
     player.sources = places()
+    try:
+        options.update(json.loads(c._read(OPTIONS)))
+    except ValueError:
+        pass
+    background(stations.fetch_logos())
     app["watch"] = asyncio.create_task(watch())
 
 
@@ -871,7 +1127,7 @@ async def stop(app):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    app = web.Application(middlewares=[errors])
+    app = web.Application(middlewares=[errors], client_max_size=12 << 20)
     app.add_routes(routes)
     app.on_startup.append(start)
     app.on_shutdown.append(stop)

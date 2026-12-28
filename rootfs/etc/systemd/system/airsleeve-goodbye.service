@@ -1,0 +1,14 @@
+[Unit]
+Description=AirSleeve logo while shutting down
+# Stopping goes in the reverse order, so this comes after the kiosk has let go of the screen.
+Before=airsleeve-kiosk.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/lib/airsleeve/splash.py stop
+TimeoutStopSec=8
+
+[Install]
+WantedBy=multi-user.target

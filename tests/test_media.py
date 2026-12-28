@@ -3,7 +3,7 @@ import asyncio, base64, os, sys, tempfile, unittest
 T = os.path.realpath(tempfile.mkdtemp()); os.environ.update(AIRSLEEVE_STATE=T, AIRSLEEVE_RUN=T, AIRSLEEVE_MUSIC=T + "/music")
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv.pop(1) if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "../rootfs/usr/lib/airsleeve"))
-import common as c, media, raop, server
+import common as c, media, raop, server, splash
 
 
 class Media(unittest.TestCase):
@@ -69,6 +69,36 @@ class Media(unittest.TestCase):
                 self.assertEqual(a.airplay_quality(""), "")
             task.cancel()
         asyncio.run(run())
+
+    def test_song(self):
+        self.assertEqual(media.song("Heart - Barracuda"), ("Heart", "Barracuda"))
+        self.assertEqual(media.song("The news"), ("", "The news"))
+        self.assertEqual(media.song('title="Undertow",artist="Marlow",url="x"'), ("Marlow", "Undertow"))
+
+    def test_radio_titles(self):
+        got, r = [], media.Radio.__new__(media.Radio)
+        r.on_title = lambda *a: got.append(a)
+        for text in ("StreamTitle='It's a - Test';StreamUrl='http://x/a.jpg';", "StreamTitle='A - B';", "StreamUrl='x';"):
+            r._title(text.encode())
+        self.assertEqual(got, [("It's a - Test", "http://x/a.jpg"), ("A - B", "")])
+
+    def test_cover_choice(self):
+        x = lambda a, t: {"artistName": a, "trackName": t, "artworkUrl100": f"http://x/{a}/100x100bb.jpg"}
+        found = [x("Somebody Else", "Barracuda"), x("Heart", "Barracuda II"), x("Heart", "Barracuda (Live)")]
+        self.assertEqual(media.pick_cover(found, "Heart", "Barracuda"), "http://x/Heart/600x600bb.jpg")
+        self.assertIsNone(media.pick_cover(found[:2], "Heart", "Barracuda"))
+
+    def test_splash(self):
+        for turn in ("normal", "90", "180", "270"):
+            s = splash.Screen(8, 4, "start", 32, turn)
+            s.px[0] = 1         # top left as you see it
+            rows = s.panel()
+            at = [(y, r.index(1)) for y, r in enumerate(rows) if 1 in r]
+            self.assertEqual(at, {"normal": [(0, 0)], "90": [(7, 0)], "180": [(3, 7)], "270": [(0, 3)]}[turn])
+        for w, h in ((720, 1280), (800, 480), (320, 240), (1920, 1080)):
+            s = splash.Screen(w, h, "stop", 16)
+            s.progress(1)
+            self.assertEqual(len(s.px), w * h)
 
 
 if __name__ == "__main__":

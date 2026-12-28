@@ -48,11 +48,15 @@ def plain(v):
     return v
 
 
+OFF = {"running": False}
+
+
 class App:
     def __init__(self):
+        self.began = time.monotonic()
         self.settings = c.load()
         self.bus = None
-        self.player = {"running": False}
+        self.player = {"running": None}
         self.art = None          # (hash, mime, bytes)
         self.art_src = None
         self.clients = set()
@@ -116,7 +120,10 @@ class App:
                 new = await self.read_player()
             except Exception as e:
                 log.debug("player not reachable: %s", e)
-                new = {"running": False}
+                new = dict(OFF)
+            if not new["running"] and time.monotonic() - self.began < 20:
+                new = {"running": None}      # still starting
+                asyncio.get_running_loop().call_later(3, self.refresh_ev.set)
             if new != self.player:
                 if new.get("status") == "Playing" and self.player.get("status") != "Playing":
                     self.blank(False)
@@ -127,7 +134,9 @@ class App:
     async def ask_media(self, method, path, timeout=60, **kw):
         try:
             async with self.http.request(method, "http://media" + path, timeout=ClientTimeout(total=timeout), **kw) as r:
-                d = await r.read() if path == "/art" else await r.json()
+                d = await r.read() if r.content_type.startswith("image/") else await r.json() if r.content_type == "application/json" else None
+                if r.status == 404:
+                    raise web.HTTPNotFound()
                 if r.status != 200:
                     raise c.Invalid(d["error"] if isinstance(d, dict) else "The command failed")
                 return d
@@ -196,7 +205,7 @@ class App:
         pos = m["position"] + (time.time() - m["at"] if m["state"] == "Playing" and m["length"] else 0)
         if m["volume"] is not None:
             base = {**base, "volume": 0 if m["volume"] < -30 else round((m["volume"] + 30) / 30 * 100), "muted": m["volume"] < -30}
-        return {**base, "active": True, "status": m["state"], **{k: m[k] for k in ("title", "artist", "album", "length", "shuffle", "loop", "quality", "kind")},
+        return {**base, "active": True, "status": m["state"], **{k: m[k] for k in ("title", "artist", "album", "length", "shuffle", "loop", "quality", "kind", "path")},
                 "genre": "", "position": pos, "at": time.time(), "art": m["art"], "client": "", "stream": "Local", "source_format": ""}
 
     async def read_player(self):
@@ -207,7 +216,7 @@ class App:
 
     async def read_airplay(self):
         if not self.bus:
-            return {"running": False}
+            return dict(OFF)
         base = await self.get_all(SPS, SPS_PATH, SPS)
         rc = await self.get_all(SPS, SPS_PATH, RC)
         arc = await self.get_all(SPS, SPS_PATH, ARC)
@@ -426,6 +435,12 @@ async def index(req):
     return web.FileResponse(f"{c.LIB}/web/index.html")
 
 
+@routes.get("/{name:favicon.ico|apple-touch-icon.png|apple-touch-icon-precomposed.png}")
+async def bookmark_icon(req):
+    """Browsers look for these at fixed places, also without reading the page."""
+    return web.FileResponse(f"{c.LIB}/web/" + req.match_info["name"].replace("-precomposed", ""))
+
+
 @routes.get("/api/events")
 async def events(req):
     r = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -531,9 +546,38 @@ async def music_add(req):
     return ok(await A.ask_media("POST", "/stations", json=await body(req)))
 
 
-@routes.post("/api/music/stations/remove")
-async def music_remove(req):
-    return ok(await A.ask_media("POST", "/stations/remove", json=await body(req)))
+@routes.post("/api/music/stations/{action:remove|rename|order}")
+async def music_edit(req):
+    return ok(await A.ask_media("POST", "/stations/" + req.match_info["action"], json=await body(req)))
+
+
+@routes.post("/api/music/stations/logo")
+async def music_set_logo(req):
+    data = b""
+    if req.content_type == "multipart/form-data":
+        part = await (await req.multipart()).next()
+        while part and len(data) <= 10 << 20 and (more := await part.read_chunk(1 << 16)):
+            data += more
+        if len(data) > 10 << 20:
+            raise c.Invalid("The picture is too large (10 MB at most)")
+    return ok(await A.ask_media("POST", "/stations/logo", params={k: req.query[k] for k in ("url", "from") if k in req.query}, data=data))
+
+
+@routes.get("/api/music/{what:options|album}")
+async def music_get(req):
+    return ok(await A.ask_media("GET", "/" + req.match_info["what"], params=dict(req.query)))
+
+
+@routes.post("/api/music/options")
+async def music_options(req):
+    return ok(await A.ask_media("POST", "/options", json=await body(req)))
+
+
+@routes.get("/api/music/{what:cover|logo}")
+async def music_picture(req):
+    logo = req.match_info["what"] == "logo"
+    data = await A.ask_media("GET", "/stations/logo/" + re.sub(r"[^0-9a-f]", "", req.query.get("id", "")) if logo else "/cover", params={} if logo else dict(req.query))
+    return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
 
 @routes.get("/api/music/search")

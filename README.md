@@ -2,13 +2,13 @@
 
 # AirSleeve
 
-A minimal image that turns a Raspberry Pi 4 or 5 into an AirPlay 2 player. It combines [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9 with a web GUI, HAT support and a touchscreen display. It also plays internet radio and music files from a USB disk or NAS, with the same convolution and loudness. It is based on Raspberry Pi OS Lite (Debian 13, 64-bit).
+A minimal image that turns a Raspberry Pi 4 or 5 into a music player for AirPlay 2, internet radio and your own files on a USB disk or NAS. Everything plays through [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9, with the same convolution and loudness. You control it in the browser or on a touchscreen, and it supports audio HATs. It is based on Raspberry Pi OS Lite (Debian 13, 64-bit).
 
-> **Test release.** AirSleeve is mostly tested in a virtual machine. Playback is confirmed on a Raspberry Pi 4 with an Audiophonics Digipi+ Pro. Raspberry Pi 5, other HATs and wifi are still untested, and so are radio and music files on a real Raspberry Pi.
+> **Test release.** AirSleeve is mostly tested in a virtual machine. Playback is confirmed on a Raspberry Pi 4 with an Audiophonics Digipi+ Pro. Raspberry Pi 5, other HATs and wifi are still untested, and so are radio, music files and the start and shutdown screen on a real Raspberry Pi.
 
 <p>
   <img src="docs/player.png" width="24%" alt="Player with album art, controls, volume and audio quality">
-  <img src="docs/music.png" width="24%" alt="Music page with radio stations, a USB disk and a network share">
+  <img src="docs/music.png" width="24%" alt="Music page with the logos of radio stations">
   <img src="docs/sound.png" width="24%" alt="Sound page with convolution settings">
   <img src="docs/settings.png" width="24%" alt="Settings page">
 </p>
@@ -39,13 +39,20 @@ Open the **Music** tab. The sound goes through shairport-sync, so volume, convol
 
 **Radio.** Press **Find a station** to search the public list of [radio-browser.info](https://www.radio-browser.info), and the star to keep a station. Under **Add by address** you can enter the address of a stream or playlist yourself.
 
+Your stations show as a grid of logos. Press **Edit** to drag them into another order. Choose a station while editing to change its name or logo, or to remove it. A logo can be a picture from your phone or computer, or the address of one.
+
+The player shows the artist, title and cover of the current song, as far as the station sends them. If it sends no cover, AirSleeve looks up the artist and title in the iTunes Store. You can turn this off at the bottom of the **Music** tab; you then see the logo of the station.
+
 **USB.** Connect a USB disk (FAT, exFAT, NTFS or ext4) and it appears by itself. It is mounted read-only, so you can unplug it at any time.
 
 **NAS or computer.** Fill in the server, share and login under **Settings > Network share**. This uses Windows sharing (SMB), read-only.
 
-<img src="docs/files.png" width="24%" alt="Songs in a folder, with Play all and Shuffle">
+<p>
+  <img src="docs/files.png" width="24%" alt="Folders shown as album covers">
+  <img src="docs/album.png" width="24%" alt="An album with its cover and songs">
+</p>
 
-You browse by folder. Choosing a song plays the rest of its folder after it. **Play all** and **Shuffle** also include the folders below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
+Folders show as album covers. The cover is `cover`, `folder`, `front` or `albumart` (JPEG or PNG) in the folder, or the one inside the first song. Choose an album to see its songs. Choosing a song plays the rest of the album after it. In a folder that contains other folders, **Play all** and **Shuffle** play everything below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
 
 Everything is converted to 44.1 kHz and 16 bit, which is what classic AirPlay carries. Files with a higher resolution do play, but not at that resolution.
 
@@ -62,7 +69,7 @@ Upload an impulse response (WAV, FLAC or AIFF) in the **Sound** tab. Its sample 
 
 ## Updating
 
-Go to **Settings > Updates** and press **Check for updates**, then **Update now**. AirSleeve updates in this order:
+Go to **Settings > Updates** and press **Check for updates**, then the update button. Only the parts with a new version are updated, in this order, and a bar shows the progress:
 
 1. **Raspberry Pi OS**: all system packages, as `apt update && apt upgrade` does.
 2. **AirSleeve**: the latest version from this repository. Your settings are kept.
@@ -73,8 +80,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.1.3.tar.gz | tar xz
-sudo airsleeve-0.1.3/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.tar.gz | tar xz
+sudo airsleeve-0.2/install.sh
 ```
 
 ## SD card writes
@@ -82,7 +89,7 @@ sudo airsleeve-0.1.3/install.sh
 - Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
 - Automatic apt jobs are off, so **you install security updates yourself** under **Settings > Updates**.
-- Settings and radio stations are only written when you change something. Music is never copied to the card.
+- Settings, radio stations and their logos are only written when you change something. Music and covers are never copied to the card.
 - Updates are the exception: building shairport-sync temporarily writes about 1 GB to the card.
 
 The system is writable, so shut it down from the GUI rather than pulling the plug.
@@ -91,7 +98,7 @@ The system is writable, so shut it down from the GUI rather than pulling the plu
 
 The GUI has no password. Anyone on your network can control the player, change settings and shut it down. Never expose port 80 to the internet.
 
-The login for your NAS is stored on the SD card, readable only by root, and is never sent back to the browser. Use an account that may only read your music. Searching for radio stations contacts radio-browser.info; playing one contacts that station.
+The login for your NAS is stored on the SD card, readable only by root, and is never sent back to the browser. Use an account that may only read your music. Searching for radio stations contacts radio-browser.info; playing one contacts that station, and the server it gets its covers from. Looking up covers sends the artist and title to Apple.
 
 Requests from other websites are refused, and the web server runs without root privileges. The shairport-sync options that run your own programs are deliberately left out of the GUI.
 
@@ -114,6 +121,8 @@ Then create a local Imager manifest:
 python3 build/make-manifest.py image/airsleeve-0.1.1.img.xz
 ```
 
+If you change the logo, run `build/make-icons.py` on an AirSleeve system to make the bookmark icons and start screen again.
+
 If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 
 ## Layout
@@ -129,12 +138,13 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `rootfs/usr/lib/airsleeve/update` | Updates Raspberry Pi OS, AirSleeve and shairport-sync |
 | `rootfs/usr/lib/airsleeve/build-shairport` | Builds the latest shairport-sync |
 | `rootfs/usr/lib/airsleeve/kiosk` | Local screen (labwc and Chromium) |
+| `rootfs/usr/lib/airsleeve/splash.py` | Logo while starting and shutting down |
 | `rootfs/usr/lib/airsleeve/hats.json` | HAT list |
 | `rootfs/usr/lib/airsleeve/web/` | Interface |
 | `docs/` | Screenshots |
 | `build/` | Build and test scripts |
 | `install.sh` | Updates AirSleeve on an existing installation |
-| `tests/` | Tests for the settings logic, mixer detection, and radio and files |
+| `tests/` | Tests for the settings logic, mixer detection, radio and files, and the start screen |
 
 ## Software used
 

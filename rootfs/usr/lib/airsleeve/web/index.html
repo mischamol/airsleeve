@@ -6,7 +6,10 @@
 <meta name="theme-color" content="#121110">
 <meta name="mobile-web-app-capable" content="yes">
 <title>AirSleeve</title>
-<link rel="icon" href="/static/icon.svg">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.json">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -16,6 +19,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="dialog"></dialog>
 <div id="osk" hidden></div>
+<div id="bye" hidden></div>
 <div id="blank" hidden></div>
 <script src="/static/app.js" type="module"></script>
 </body>
