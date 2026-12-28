@@ -323,7 +323,7 @@ class Player:
                 "album": i.get("album", ""), "length": i.get("length", 0), "quality": self.quality or i.get("quality", ""), "position": self.position(), "at": time.time(),
                 "art": self.art and self.art[0], "shuffle": ("On" if self.shuffle else "Off") if self.kind == "files" else "Not Available",
                 "loop": self.loop if self.kind == "files" else "Not Available", "volume": self.volume, "error": self.error,
-                "station": self.station and self.station["url"], "path": self.path(), "sources": self.sources, "stations": stations.version}
+                "station": self.station and self.station["url"], "path": self.path(), "sources": self.sources, "stations": stations.version, "albums": index.version}
 
     def path(self):
         return os.path.relpath(self.queue[self.order[self.at]], ROOT) if self.kind == "files" and self.queue else None
@@ -1055,7 +1055,7 @@ async def folder_cover(req):
             small[rel, size] = data and picture(data) and await out_of(
                 "ffmpeg", "-v", "quiet", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-vf", f"scale={size}:{size}:force_original_aspect_ratio=increase,crop={size}:{size},format=yuvj420p",
                 "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-", data=data)
-        while len(small) > 400:
+        while len(small) > 800:
             small.popitem(last=False)
     if not small[rel, size]:
         raise web.HTTPNotFound()
@@ -1082,6 +1082,79 @@ async def album(req):
 albums = OrderedDict()
 
 
+def split_name(parts):
+    """Album and artist from the folders below the disk or share: usually Artist/Album."""
+    if len(parts) > 1 and (m := re.fullmatch(r"(?:cd|dis[ck])[ ._-]*(\d+)\b.*", parts[-1], re.I)):
+        name, artist = split_name(parts[:-1])
+        return f"{name} (CD {int(m[1])})", artist
+    if len(parts) > 1:
+        return parts[-1], parts[-2]
+    artist, dash, name = parts[0].partition(" - ")
+    return (name, artist) if dash else (parts[0], "")
+
+
+class Index:
+    """Every folder with music on the disks and the share. Only in RAM; made again when a disk is connected."""
+
+    def __init__(self):
+        self.version, self.found, self.read, self.task, self.at = 0, {}, set(), None, 0.0     # albums and finished scans, by place
+
+    def view(self):
+        out = [a for p in player.sources for a in self.found.get(p["path"], [])]
+        out.sort(key=lambda a: (natural(a["artist"] or a["name"]), natural(a["name"])))
+        return {"albums": out[:10000], "scanning": bool(self.task and not self.task.done())}
+
+    def changed(self):
+        self.version += 1
+        player.touch()
+
+    def scan(self, again=False):
+        """Reads new places, or all of them."""
+        if self.task and not self.task.done():
+            return
+        if again:
+            self.read.clear()
+        self.task = asyncio.create_task(self._scan())
+
+    async def _scan(self):
+        self.at = time.monotonic()
+        while new := [p for p in player.sources if p["path"] not in self.read]:
+            place = new[0]
+            self.read.add(place["path"])
+            try:
+                await asyncio.to_thread(self._walk, place, asyncio.get_running_loop())
+            except (OSError, c.Invalid) as e:
+                log.info("%s: %s", place["path"], e)
+        now = {p["path"] for p in player.sources}
+        self.found = {k: v for k, v in self.found.items() if k in now}
+        self.read &= now
+        asyncio.get_running_loop().call_soon(self.changed)
+
+    def _walk(self, place, loop):
+        rel, out, shown = place["path"], [], time.monotonic()
+        root, first = inside(rel), rel not in self.found
+        for d, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if not x.startswith((".", "$", "@")) and x != "System Volume Information"]
+            if any(map(is_audio, files)):
+                sub = os.path.relpath(d, root)
+                name, artist = (place["name"], "") if sub == "." else split_name(sub.split("/"))
+                out.append({"path": rel if sub == "." else f"{rel}/{sub}", "name": name, "artist": artist})
+            if first and time.monotonic() - shown > 2:      # a large share takes a while: show what is there
+                shown, self.found[rel] = time.monotonic(), list(out)
+                loop.call_soon_threadsafe(self.changed)
+        self.found[rel] = out
+
+
+index = Index()
+
+
+@routes.get("/albums")
+async def get_albums(req):
+    if req.query.get("again") or time.monotonic() - index.at > 600:
+        index.scan(True)
+    return web.json_response(index.view())
+
+
 @routes.get("/search")
 async def find(req):
     q = req.query.get("q", "").strip()[:100]
@@ -1100,6 +1173,8 @@ async def watch():
         if now != player.sources:
             player.sources = now
             small.clear(), albums.clear()      # another disk may have the same name
+            index.read &= {p["path"] for p in now}
+            index.scan()
             player.touch()
         if not player.kind and stamp() != began:
             log.info("updated, restarting")
@@ -1116,6 +1191,7 @@ async def start(app):
     except ValueError:
         pass
     background(stations.fetch_logos())
+    index.scan()
     app["watch"] = asyncio.create_task(watch())
 
 

@@ -33,7 +33,7 @@ apt-get purge -y -qq --autoremove $(dpkg-query -W -f='${db:Status-Abbrev}${Packa
   | grep -vE '^gcc-[0-9]+-base$') >/dev/null
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends $(cat /root/deps.txt) libsndfile1 alsa-utils avahi-daemon rsync libcap2-bin \
-  python3-aiohttp python3-dbus-fast labwc wlr-randr chromium ffmpeg cifs-utils swaybg fonts-inter fonts-droid-fallback libgl1-mesa-dri >/dev/null
+  python3-aiohttp python3-dbus-fast labwc wlr-randr chromium ffmpeg cifs-utils fonts-inter fonts-droid-fallback libgl1-mesa-dri >/dev/null
 rm -f /usr/sbin/policy-rc.d
 IN
 systemd-nspawn -q --resolv-conf=replace-host -D $M bash /root/in.sh

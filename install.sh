@@ -7,7 +7,7 @@ cd "$(dirname "$0")"; . build/versions.env
 [ "$(id -u)" = 0 ] || { echo "Run this with sudo."; exit 1; }
 [ -f /etc/airsleeve-release ] || { echo "This is not an AirSleeve system."; exit 1; }
 # Packages that older versions did not have
-NEED=(); for p in ffmpeg:ffmpeg mount.cifs:cifs-utils swaybg:swaybg; do command -v "${p%:*}" >/dev/null || NEED+=("${p#*:}"); done
+NEED=(); for p in ffmpeg:ffmpeg mount.cifs:cifs-utils; do command -v "${p%:*}" >/dev/null || NEED+=("${p#*:}"); done
 if [ ${#NEED[@]} -gt 0 ]; then
   echo "Installing ${NEED[*]}"; export DEBIAN_FRONTEND=noninteractive; L=$(mktemp -d /run/airsleeve-lists.XXXX); trap 'rm -rf "$L"' EXIT; chmod 755 "$L"
   O=(-qq -o Dir::State::Lists="$L" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Acquire::GzipIndexes=true)

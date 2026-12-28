@@ -54,6 +54,7 @@ OFF = {"running": False}
 class App:
     def __init__(self):
         self.began = time.monotonic()
+        self.screen_ready = False       # the GUI shows on the local screen
         self.settings = c.load()
         self.bus = None
         self.player = {"running": None}
@@ -159,7 +160,7 @@ class App:
                 m = {"state": "Stopped", "version": ""}
                 await asyncio.sleep(2)
             v, old, self.media = m["version"], self.media, m
-            if any(m.get(k) != old.get(k) for k in ("sources", "stations")):
+            if any(m.get(k) != old.get(k) for k in ("sources", "stations", "albums")):
                 self.push("music", {})
             if m != old:
                 self.refresh_ev.set()
@@ -435,6 +436,17 @@ async def index(req):
     return web.FileResponse(f"{c.LIB}/web/index.html")
 
 
+@routes.get("/api/screen")
+async def screen_ready(req):
+    return ok({"ready": A.screen_ready})
+
+
+@routes.post("/api/screen")
+async def set_screen_ready(req):
+    A.screen_ready = bool((await body(req)).get("ready"))
+    return ok({"ready": A.screen_ready})
+
+
 @routes.get("/{name:favicon.ico|apple-touch-icon.png|apple-touch-icon-precomposed.png}")
 async def bookmark_icon(req):
     """Browsers look for these at fixed places, also without reading the page."""
@@ -563,7 +575,7 @@ async def music_set_logo(req):
     return ok(await A.ask_media("POST", "/stations/logo", params={k: req.query[k] for k in ("url", "from") if k in req.query}, data=data))
 
 
-@routes.get("/api/music/{what:options|album}")
+@routes.get("/api/music/{what:options|album|albums}")
 async def music_get(req):
     return ok(await A.ask_media("GET", "/" + req.match_info["what"], params=dict(req.query)))
 

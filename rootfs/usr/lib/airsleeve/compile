@@ -5,11 +5,11 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive HOME=/root LC_ALL=C.UTF-8
 J=$(nproc); M=$(awk '/MemAvailable/{print int($2/500000)}' /proc/meminfo); [ "$M" -ge "$J" ] || J=$((M > 0 ? M : 1))
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config \
+apt-get update -q
+apt-get install -y -q -o Dpkg::Use-Pty=0 --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config \
   libpopt-dev libconfig-dev libasound2-dev libavahi-client-dev libssl-dev libsoxr-dev libplist-dev \
   libsodium-dev uuid-dev libgcrypt-dev xxd libplist-utils libavutil-dev libavcodec-dev libavformat-dev \
-  libswresample-dev libsndfile1-dev libglib2.0-dev systemd-dev libcap2-bin >/dev/null
+  libswresample-dev libsndfile1-dev libglib2.0-dev systemd-dev libcap2-bin
 cd /root
 git -c advice.detachedHead=false clone -q --depth 1 -b "$1" https://github.com/mikebrady/nqptp
 git -c advice.detachedHead=false clone -q --depth 1 -b "$2" https://github.com/mikebrady/shairport-sync

@@ -30,6 +30,12 @@ def boot_config(d):
     os.sync()
 
 
+def restart_kiosk(d):
+    must("systemctl", "restart", "airsleeve-kiosk")
+    if not c.load()["kiosk_enabled"]:
+        run(f"{c.LIB}/splash.py", "console")
+
+
 def hostname(d):
     n = d["name"]
     if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?", n):
@@ -110,13 +116,24 @@ def restart_airplay(d):
         raise c.Invalid(f"shairport-sync {version} did not start. The previous version was restored.")
 
 
+def go_down(verb, caption):
+    """The local screen goes first, with the logo in its place, so that nothing else shows while everything stops."""
+    if run("systemctl", "is-active", "--quiet", "airsleeve-kiosk").returncode == 0:
+        c.write_atomic("/run/airsleeve-going", caption)
+        run("systemctl", "stop", "airsleeve-kiosk")
+        os.unlink("/run/airsleeve-going")
+    if run("systemctl", verb).returncode:
+        run("systemctl", "start", "--no-block", "airsleeve-kiosk")
+        raise c.Invalid("The system did not respond")
+
+
 def reboot(d):
     if os.path.exists(f"{STAGED}/version"):
         try:
             restart_airplay(d)
         except c.Invalid as e:
             print(e, file=sys.stderr)
-    must("systemctl", "reboot")
+    go_down("reboot", "restart")
 
 
 # ---- Network share (SMB), read-only ----
@@ -180,9 +197,9 @@ def nas_save(d):
 VERBS = {
     "nas-mount": nas_mount, "nas-save": nas_save, "nas-forget": nas_forget,
     "restart-airplay": restart_airplay,
-    "restart-kiosk": lambda d: must("systemctl", "restart", "airsleeve-kiosk"),
+    "restart-kiosk": restart_kiosk,
     "reboot": reboot,
-    "poweroff": lambda d: must("systemctl", "poweroff"),
+    "poweroff": lambda d: go_down("poweroff", "stop"),
     "update-check": lambda d: must("systemctl", "start", "--no-block", "airsleeve-update@check"),
     "update-install": lambda d: must("systemctl", "start", "--no-block", "airsleeve-update@install"),
     "alsa-store": lambda d: must("alsactl", "store"),

@@ -1,10 +1,13 @@
 #!/usr/bin/python3
 """Logo on the local screen while the Raspberry Pi starts and shuts down.
   splash.py start   from early in the boot until the kiosk takes over
+  splash.py ready   just before the kiosk stops: puts the picture behind it, for the moment it is gone
   splash.py stop    when the system really goes off; does nothing if only this service is stopped
-Draws in the framebuffer, because there is no desktop or browser yet. kiosk uses the same picture as
-background, so that the logo stays until the browser is there."""
-import array, fcntl, os, struct, subprocess, sys, time, zlib
+  splash.py console gives the screen back to the login prompt
+Draws in the framebuffer, because there is no desktop or browser yet. The text console is taken off the
+screen, so that nothing else ever draws there. cover.py keeps the same picture on top of the
+browser until that is ready."""
+import array, glob, os, struct, subprocess, sys, time, zlib
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
@@ -13,8 +16,8 @@ FB, SYS = "/dev/fb0", "/sys/class/graphics/fb0"
 BG, TRACK, ACCENT = 0x121110, 0x35312D, 0xF0A868
 CAPTIONS = ("start", "stop", "restart")
 SIZES = (300, 480, 640)
-KDSETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0, 1
-VT, KIOSK = 8, 7
+GOING = "/run/airsleeve-going"
+FULL = 0.9                  # the browser is the last part
 
 
 def rgb565(p):
@@ -82,59 +85,58 @@ class Screen:
             return [px[(h - 1) * w + y::-w] for y in range(w)]
         return [px[y * w:(y + 1) * w] for y in range(h)]
 
-    def png(self, path):
-        """For the background of the kiosk; 32 bits only."""
-        b = self.px.tobytes()
-        rgb = bytearray(self.w * self.h * 3)
-        rgb[0::3], rgb[1::3], rgb[2::3] = b[2::4], b[1::4], b[0::4]
-        n = self.w * 3
-        raw = b"".join(b"\0" + rgb[y * n:(y + 1) * n] for y in range(self.h))
-        chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
-        with open(path, "wb") as f:
-            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b""))
-
 
 class Framebuffer:
+    """The screen itself. Early in the boot the driver of the firmware is replaced by the real one, so this
+    looks every time whether it is still the same."""
+
     def __init__(self, caption, turn):
-        w, h = map(int, c._read(f"{SYS}/virtual_size").split(","))
-        bits, self.stride = int(c._read(f"{SYS}/bits_per_pixel")), int(c._read(f"{SYS}/stride"))
-        if bits not in (16, 32):
-            sys.exit(f"{bits} bits per pixel is not supported")
-        if turn in ("90", "270"):
-            w, h = h, w
-        self.screen, self.fd = Screen(w, h, caption, bits, turn), os.open(FB, os.O_RDWR)
+        self.caption, self.turn, self.key, self.fd = caption, turn, None, None
+
+    def find(self):
+        text_console(False)     # a new driver brings the text console back
+        try:
+            key = os.path.realpath(SYS), os.stat(FB).st_ctime_ns, *(c._read(f"{SYS}/{f}") for f in ("name", "virtual_size", "bits_per_pixel", "stride"))
+            if key == self.key:
+                return True
+            w, h = map(int, key[3].split(","))
+            bits, self.stride = int(key[4]), int(key[5])
+            if bits not in (16, 32):
+                return False
+            if self.turn in ("90", "270"):
+                w, h = h, w
+            if self.fd is not None:
+                os.close(self.fd)
+                self.fd = None
+            self.fd = os.open(FB, os.O_RDWR)
+            self.screen, self.key = Screen(w, h, self.caption, bits, self.turn), key
+            return True
+        except (OSError, ValueError):
+            self.key = None
+            return False
 
     def draw(self, part):
+        if not self.find():
+            return False
         self.screen.progress(part)
-        os.lseek(self.fd, 0, os.SEEK_SET)
-        os.write(self.fd, b"".join(r.tobytes().ljust(self.stride, b"\0") for r in self.screen.panel()))
+        try:
+            os.lseek(self.fd, 0, os.SEEK_SET)
+            os.write(self.fd, b"".join(r.tobytes().ljust(self.stride, b"\0") for r in self.screen.panel()))
+        except OSError:
+            self.key = None
+            return False
+        return True
 
 
-def console(mode, vt=VT):
-    """In graphics mode the kernel leaves the pixels alone."""
-    try:
-        fd = os.open(f"/dev/tty{vt}", os.O_RDWR | os.O_NOCTTY)
-        fcntl.ioctl(fd, KDSETMODE, mode)
-        os.close(fd)
-    except OSError as e:
-        print(f"tty{vt}: {e}")
-
-
-def wait_for_screen(seconds):
-    end = time.monotonic() + seconds
-    while not (os.path.exists(FB) and c._read(f"{SYS}/stride")):
-        if time.monotonic() > end:
-            sys.exit(0)         # no screen connected
-        time.sleep(0.1)
-
-
-def show(vt):
-    """Switches to a console. The kernel refuses to leave one that is in graphics mode."""
-    now = c._read("/sys/class/tty/tty0/active").removeprefix("tty")
-    if now != str(vt):
-        console(KD_TEXT, now)
-        subprocess.run(["timeout", "2", "chvt", str(vt)])
-    console(KD_GRAPHICS, vt)
+def text_console(on):
+    """Takes the text console off the screen, or puts it back."""
+    for d in glob.glob("/sys/class/vtconsole/vtcon*"):
+        if "frame buffer" in c._read(f"{d}/name") and c._read(f"{d}/bind") != str(int(on)):
+            try:
+                with open(f"{d}/bind", "w") as f:
+                    f.write(str(int(on)))
+            except OSError as e:
+                print("console:", e)
 
 
 def states(*units):
@@ -143,33 +145,34 @@ def states(*units):
 
 
 def start(v):
-    wait_for_screen(20)
-    show(VT)
     fb, began, part = Framebuffer("start", v["kiosk_rotation"]), time.monotonic(), 0.0
-    while time.monotonic() - began < 90:
+    while (t := time.monotonic() - began) < 90:
         *ready, kiosk = states("airsleeve-media", "shairport-sync", "airsleeve", "airsleeve-kiosk")
-        t = time.monotonic() - began
-        part = max(part, 0.05 + 0.5 * t / (t + 6) + 0.13 * ready.count("active"))
-        if kiosk in ("activating", "active"):
-            show(KIOSK)         # its own console; without this it would wait for ours
-            for _ in range(6):
-                fb.draw(1)      # the switch cleared the screen
-                time.sleep(0.1)
+        part = min(FULL, max(part, 0.05 + 0.45 * t / (t + 6) + 0.13 * ready.count("active")))
+        up = fb.draw(FULL if kiosk == "active" else part)
+        if kiosk == "active" and (up or t > 30):
             return
-        fb.draw(part)
-        time.sleep(0.15)
-    console(KD_TEXT)            # no kiosk: show the login prompt
-    subprocess.run(["chvt", "1"])
+        time.sleep(0.15 if up else 0.05)
+    text_console(True)          # no kiosk: show the login prompt
+
+
+def going():
+    """What the system is doing: 'stop', 'restart' or None."""
+    jobs = subprocess.run(["systemctl", "list-jobs", "--no-legend"], stdout=subprocess.PIPE, text=True).stdout
+    return "restart" if "reboot.target" in jobs else "stop" if "poweroff.target" in jobs or "halt.target" in jobs else None
+
+
+def ready(v):
+    caption = going() or c._read(GOING)     # the helper says it in advance
+    Framebuffer(caption or "start", v["kiosk_rotation"]).draw(0 if caption else FULL)
+    # Closing one by one, first the browser and then labwc, would show a black screen in between.
+    subprocess.run(["pkill", "-KILL", "-u", "kiosk", "-x", "labwc"])
 
 
 def stop(v):
-    jobs = subprocess.run(["systemctl", "list-jobs", "--no-legend"], stdout=subprocess.PIPE, text=True).stdout
-    restart = "reboot.target" in jobs
-    if not restart and "poweroff.target" not in jobs and "halt.target" not in jobs:
+    if not (caption := going()):
         return
-    wait_for_screen(0)
-    show(VT)
-    fb, began = Framebuffer("restart" if restart else "stop", v["kiosk_rotation"]), time.monotonic()
+    fb, began = Framebuffer(caption, v["kiosk_rotation"]), time.monotonic()
     while (t := (time.monotonic() - began) / 1.5) < 1:
         fb.draw(t)
         time.sleep(0.04)
@@ -177,8 +180,8 @@ def stop(v):
 
 
 if __name__ == "__main__":
-    settings = c.load()
-    if len(sys.argv) != 2 or sys.argv[1] not in ("start", "stop"):
+    settings, does = c.load(), {"start": start, "ready": ready, "stop": stop, "console": lambda v: text_console(True)}
+    if len(sys.argv) != 2 or sys.argv[1] not in does:
         sys.exit(__doc__)
-    if settings["kiosk_enabled"]:
-        {"start": start, "stop": stop}[sys.argv[1]](settings)
+    if settings["kiosk_enabled"] or sys.argv[1] == "console":
+        does[sys.argv[1]](settings)

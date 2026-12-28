@@ -20,6 +20,10 @@ ExecCondition=/usr/lib/airsleeve/kiosk enabled
 # Its own virtual terminal: Imager/cloud-init needs the login prompt on tty1.
 ExecStartPre=+/usr/bin/chvt 7
 ExecStart=/usr/lib/airsleeve/kiosk run
+# The logo is already behind it when it closes. Only labwc gets the signal: it takes the browser along.
+ExecStop=+/usr/lib/airsleeve/splash.py ready
+KillMode=mixed
+TimeoutStopSec=10
 Restart=always
 RestartSec=5
 

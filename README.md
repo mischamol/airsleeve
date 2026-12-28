@@ -8,7 +8,7 @@ A minimal image that turns a Raspberry Pi 4 or 5 into a music player for AirPlay
 
 <p>
   <img src="docs/player.png" width="24%" alt="Player with album art, controls, volume and audio quality">
-  <img src="docs/music.png" width="24%" alt="Music page with the logos of radio stations">
+  <img src="docs/music.png" width="24%" alt="Radio page with the logos of the stations">
   <img src="docs/sound.png" width="24%" alt="Sound page with convolution settings">
   <img src="docs/settings.png" width="24%" alt="Settings page">
 </p>
@@ -35,24 +35,26 @@ For DACs with their own volume control (such as the PCM51xx), you can set the vo
 
 ## Radio and music files
 
-Open the **Music** tab. The sound goes through shairport-sync, so volume, convolution and loudness work as they do with AirPlay. If someone starts AirPlay, it takes over and your music pauses.
+Radio and files each have their own tab. The sound goes through shairport-sync, so volume, convolution and loudness work as they do with AirPlay. If someone starts AirPlay, it takes over and your music pauses.
 
 **Radio.** Press **Find a station** to search the public list of [radio-browser.info](https://www.radio-browser.info), and the star to keep a station. Under **Add by address** you can enter the address of a stream or playlist yourself.
 
 Your stations show as a grid of logos. Press **Edit** to drag them into another order. Choose a station while editing to change its name or logo, or to remove it. A logo can be a picture from your phone or computer, or the address of one.
 
-The player shows the artist, title and cover of the current song, as far as the station sends them. If it sends no cover, AirSleeve looks up the artist and title in the iTunes Store. You can turn this off at the bottom of the **Music** tab; you then see the logo of the station.
+The player shows the artist, title and cover of the current song, as far as the station sends them. If it sends no cover, AirSleeve looks up the artist and title in the iTunes Store. You can turn this off at the bottom of the **Radio** tab; you then see the logo of the station.
 
 **USB.** Connect a USB disk (FAT, exFAT, NTFS or ext4) and it appears by itself. It is mounted read-only, so you can unplug it at any time.
 
 **NAS or computer.** Fill in the server, share and login under **Settings > Network share**. This uses Windows sharing (SMB), read-only.
 
 <p>
-  <img src="docs/files.png" width="24%" alt="Folders shown as album covers">
+  <img src="docs/files.png" width="24%" alt="All albums on the disks and network share">
   <img src="docs/album.png" width="24%" alt="An album with its cover and songs">
 </p>
 
-Folders show as album covers. The cover is `cover`, `folder`, `front` or `albumart` (JPEG or PNG) in the folder, or the one inside the first song. Choose an album to see its songs. Choosing a song plays the rest of the album after it. In a folder that contains other folders, **Play all** and **Shuffle** play everything below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
+The **Files** tab shows the albums of all your disks and your share together, sorted by artist. Every folder with music is an album, however deep it is; the folder above it is taken as the artist, as in `Artist/Album`. New music on a connected disk or share is found within ten minutes when you open the tab, or at once with **Look for new music**.
+
+The cover is `cover`, `folder`, `front` or `albumart` (JPEG or PNG) in the folder, or the one inside the first song. Choose an album to see its songs. Choosing a song plays the rest of the album after it. Under **Folders** you can also browse the disk itself; in a folder that contains other folders, **Play all** and **Shuffle** play everything below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
 
 Everything is converted to 44.1 kHz and 16 bit, which is what classic AirPlay carries. Files with a higher resolution do play, but not at that resolution.
 
@@ -69,7 +71,7 @@ Upload an impulse response (WAV, FLAC or AIFF) in the **Sound** tab. Its sample 
 
 ## Updating
 
-Go to **Settings > Updates** and press **Check for updates**, then the update button. Only the parts with a new version are updated, in this order, and a bar shows the progress:
+Go to **Settings > Updates** and press **Check for updates**, then the update button. Only the parts with a new version are updated, in this order, with a progress bar and the last lines of output:
 
 1. **Raspberry Pi OS**: all system packages, as `apt update && apt upgrade` does.
 2. **AirSleeve**: the latest version from this repository. Your settings are kept.
@@ -80,8 +82,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.tar.gz | tar xz
-sudo airsleeve-0.2/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.1.tar.gz | tar xz
+sudo airsleeve-0.2.1/install.sh
 ```
 
 ## SD card writes
@@ -139,6 +141,7 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `rootfs/usr/lib/airsleeve/build-shairport` | Builds the latest shairport-sync |
 | `rootfs/usr/lib/airsleeve/kiosk` | Local screen (labwc and Chromium) |
 | `rootfs/usr/lib/airsleeve/splash.py` | Logo while starting and shutting down |
+| `rootfs/usr/lib/airsleeve/cover.py` | Keeps that logo on top until the browser is ready |
 | `rootfs/usr/lib/airsleeve/hats.json` | HAT list |
 | `rootfs/usr/lib/airsleeve/web/` | Interface |
 | `docs/` | Screenshots |

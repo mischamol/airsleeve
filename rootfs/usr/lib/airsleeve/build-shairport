@@ -3,7 +3,7 @@
 # The helper installs them at the next restart of AirPlay or the Raspberry Pi.
 # Everything happens in an overlay on a temporary disk image, so no compilers or sources stay behind.
 #   build-shairport SHAIRPORT_TAG NQPTP_TAG
-# Lines starting with "> " say what it is doing, "% " how far it is, and "! " the reason of a failure, for the update script.
+# Lines starting with "| " are the output of the compiler, "> " say what it is doing, "% " how far it is, and "! " the reason of a failure, for the update script.
 set -euo pipefail
 LIB=/usr/lib/airsleeve; RUN=/run/airsleeve-update; TMP=/var/cache/airsleeve-build; KEEP=/var/lib/airsleeve-update
 IMG=$TMP/disk.img; T=$RUN/disk; TAG=$1; NQ=$2
@@ -33,7 +33,7 @@ status "Building shairport-sync $TAG and nqptp $NQ."
     [ "$(stat -c %Y $R/var/log/dpkg.log 2>/dev/null || echo 0)" -gt "$BEGAN" ] && p=20
     [ -d $R/root/shairport-sync ] && p=45; [ "$f" -gt 0 ] && p=$((50 + (f > 70 ? 70 : f) * 45 / 70)); [ $p -gt $n ] && n=$p && echo "% $p"
   done ) & WATCH=$!
-chroot $R /bin/bash $LIB/compile "$NQ" "$TAG" > $RUN/build.log 2>&1 || { tail -40 $RUN/build.log; false; }
+chroot $R /bin/bash $LIB/compile "$NQ" "$TAG" 2>&1 | tee $RUN/build.log | sed -u "s/^/| /" || { tail -40 $RUN/build.log; false; }
 
 kill $WATCH; status "Checking the new version." 97
 V=$(chroot $R /out/usr/bin/shairport-sync -V); N=$(chroot $R /out/usr/bin/nqptp -V); echo "$V"; echo "$N"

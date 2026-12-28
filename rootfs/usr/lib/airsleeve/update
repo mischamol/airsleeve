@@ -36,8 +36,26 @@ def step(key):
     return next(s for s in status["steps"] if s["key"] == key)
 
 
+last_saved = 0.0
+
+
+def tail(line):
+    """Keeps the last lines for the GUI."""
+    line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f]", "", line.split("\r")[-1]).rstrip()
+    if line:
+        status["log"] = [*status.get("log", []), line[:300]][-60:]
+
+
+def saved_lately():
+    global last_saved
+    if time.monotonic() - last_saved < 0.5:
+        return True
+    last_saved = time.monotonic()
+
+
 def note(key, text, **kw):
     print(f"{NAMES[key]}: {text}", flush=True)
+    tail(f"== {NAMES[key]}: {text}")
     step(key).update(text=text, **kw)
     save()
 
@@ -50,16 +68,11 @@ def run(*a, check=True):
     return r.stdout
 
 
-last_saved = 0.0
-
-
 def progress(key, part):
     """Part of this step that is done, from 0 to 1. Never goes back; written at most twice a second, to RAM."""
-    global last_saved
     s = step(key)
     s["progress"] = round(max(s.get("progress") or 0, min(1, part)), 3)
-    if time.monotonic() - last_saved > 0.5:
-        last_saved = time.monotonic()
+    if not saved_lately():
         save()
 
 
@@ -67,8 +80,12 @@ def follow(args, line_seen):
     """Runs a command, copies its output to the log and passes on each line."""
     p = subprocess.Popen(args, env=ENV, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     for line in p.stdout:
-        if not re.match(r"(dl|pm)status:|% ", line):     # only progress
-            print(line, end="", flush=True)
+        if not re.match(r"(dl|pm)status:|[%>!] ", line):    # progress; '| ' is only for the GUI
+            tail(line.removeprefix("| "))
+            if not line.startswith("| "):
+                print(line, end="", flush=True)
+            if not saved_lately():
+                save()
         line_seen(line.rstrip())
     return p.wait()
 
@@ -188,7 +205,8 @@ def airsleeve_install():
     except (OSError, tarfile.TarError):
         raise Failed("Could not download the new version.")
     note("airsleeve", f"Installing version {v}.", progress=0.5)
-    run("bash", f"{src}/airsleeve-{v}/install.sh", "--no-restart")
+    if follow(["bash", f"{src}/airsleeve-{v}/install.sh", "--no-restart"], lambda line: None):
+        raise Failed("Installing failed. See the update log.")
     shutil.rmtree(src)
     return f"Version {v} is installed."
 
@@ -290,7 +308,7 @@ def main(mode):
     else:
         old = json.loads(read(f"{RUN}/status.json") or "{}")
         if mode == "install" and any(s.get("available") for s in old.get("steps", [])):
-            status = {**old, "state": "running"}
+            status = {**old, "state": "running", "log": []}
             for s in status["steps"]:
                 if s["available"]:
                     s.update(state="waiting", text="Waiting.")

@@ -70,6 +70,16 @@ class Media(unittest.TestCase):
             task.cancel()
         asyncio.run(run())
 
+    def test_albums(self):
+        self.assertEqual(media.split_name(["Heart", "Little Queen"]), ("Little Queen", "Heart"))
+        self.assertEqual(media.split_name(["Rock", "Heart", "Greatest Hits", "CD 2"]), ("Greatest Hits (CD 2)", "Heart"))
+        self.assertEqual(media.split_name(["Heart - Little Queen"]), ("Little Queen", "Heart"))
+        self.assertEqual(media.split_name(["Disc 1"]), ("Disc 1", ""))
+        i = media.Index()
+        i.found["nas"] = []     # known already, so nothing to report halfway
+        i._walk({"path": "nas", "name": "Share"}, None)
+        self.assertEqual(sorted(a["path"] for a in i.found["nas"]), ["nas", "nas/B"])
+
     def test_song(self):
         self.assertEqual(media.song("Heart - Barracuda"), ("Heart", "Barracuda"))
         self.assertEqual(media.song("The news"), ("", "The news"))

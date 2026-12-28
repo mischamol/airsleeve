@@ -41,31 +41,27 @@ def run():
   <mouse/>
 </labwc_config>
 """)
+    if os.path.exists(f"{RT}/covered"):
+        os.unlink(f"{RT}/covered")
+    if not os.fork():       # keeps the logo on top until the browser is ready
+        import cover
+        cover.run(want, v["kiosk_rotation"] in ("90", "270"))
+        os._exit(0)
     os.environ.update(XDG_CACHE_HOME=f"{RT}/cache", XDG_CONFIG_HOME=f"{RT}/config", KIOSK_OUTPUT=want, KIOSK_OFF=" ".join(o for o in outs if o != want),
                       KIOSK_TRANSFORM=v["kiosk_rotation"], KIOSK_SCALE=str(v["kiosk_scale"] / 100))
     os.execvp("labwc", ["labwc", "-C", f"{RT}/labwc", "-S", f"{os.path.abspath(__file__)} session"])
 
 
-def background(output, turn):
-    """The logo from the start of the system stays until the browser is there."""
-    try:
-        import splash
-        part = subprocess.run(["wlr-randr", "--output", output], stdout=subprocess.PIPE, text=True).stdout.split(f"{output} ", 1)[-1]
-        w, h = map(int, re.search(r"(\d+)x(\d+) px[^\n]*current", part).groups())
-        if turn in ("90", "270"):
-            w, h = h, w
-        splash.Screen(w, h).png(f"{RT}/background.png")
-        subprocess.Popen(["swaybg", "-o", output, "-i", f"{RT}/background.png", "-m", "center", "-c", "121110"])
-    except Exception as ex:     # only decoration
-        print("background:", ex)
-
-
 def session():
     e = os.environ
-    subprocess.run(["wlr-randr", "--output", e["KIOSK_OUTPUT"], "--transform", e["KIOSK_TRANSFORM"]])
+    if e["KIOSK_TRANSFORM"] != "normal":
+        subprocess.run(["wlr-randr", "--output", e["KIOSK_OUTPUT"], "--transform", e["KIOSK_TRANSFORM"]])
     for o in e["KIOSK_OFF"].split():
         subprocess.run(["wlr-randr", "--output", o, "--off"])
-    background(e["KIOSK_OUTPUT"], e["KIOSK_TRANSFORM"])
+    for _ in range(200):        # first the logo, then the browser: that needs the whole processor
+        if os.path.exists(f"{RT}/covered"):
+            break
+        time.sleep(0.01)
     import urllib.request
     for _ in range(60):
         try:
@@ -73,7 +69,7 @@ def session():
             break
         except OSError:
             time.sleep(0.5)
-    os.execvp("chromium", ["chromium", "--kiosk", "--ozone-platform=wayland", f"--user-data-dir={RT}/profile", f"--disk-cache-dir={RT}/cache",
+    os.execvp("chromium", ["chromium", "--kiosk", "--force-dark-mode", "--ozone-platform=wayland", f"--user-data-dir={RT}/profile", f"--disk-cache-dir={RT}/cache",
               "--disk-cache-size=20000000", f"--force-device-scale-factor={e['KIOSK_SCALE']}", "--no-first-run", "--no-default-browser-check",
               "--noerrdialogs", "--disable-infobars", "--disable-session-crashed-bubble", "--password-store=basic", "--disable-pinch",
               "--overscroll-history-navigation=0", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
