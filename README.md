@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="180" alt="AirSleeve logo: a record sliding into its sleeve"></p>
+
 # AirSleeve
 
 A minimal image that turns a Raspberry Pi 4 or 5 into an AirPlay 2 player. It combines [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9 with a web GUI, HAT support and a touchscreen display. It also plays internet radio and music files from a USB disk or NAS, with the same convolution and loudness. It is based on Raspberry Pi OS Lite (Debian 13, 64-bit).

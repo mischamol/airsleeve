@@ -94,7 +94,7 @@ function drawPlayer() {
     const [t, s] = P.running === null ? ["Connecting…", "Waiting for the player."]
       : P.running === false ? ["AirPlay is not running", "Check under Settings > Output that an audio device is selected."]
       : [name, "Ready to play. Choose this player in the AirPlay menu on your iPhone, iPad or Mac, or choose something under Music."];
-    main.replaceChildren(h("div", { class: "idle" }, icon("airplay"), h("h1", {}, t), h("p", {}, s)));
+    main.replaceChildren(h("div", { class: "idle" }, h("img", { src: "/static/logo.svg", alt: "" }), h("h1", {}, t), h("p", {}, s)));
     accent(null);
     return;
   }
