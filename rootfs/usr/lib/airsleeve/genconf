@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""Maakt /run/airsleeve/shairport-sync.conf. Draait als ExecCondition van shairport-sync:
+exitcode 1 betekent 'geen audio-uitgang', dan wordt de dienst overgeslagen in plaats van te crashen."""
+import grp, os, subprocess, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common as c
+
+v = c.load()
+dev = c.resolve_device(v["output_device"], c.devices())
+if not dev:
+    print("Geen bruikbare audio-uitgang gevonden:", v["output_device"], file=sys.stderr)
+    sys.exit(1)
+try:
+    c.check(v, c.ir_list())
+except c.Invalid as e:  # bijv. verdwenen IR-bestand: liever spelen zonder filter dan niet spelen
+    print("Instelling genegeerd:", e, file=sys.stderr)
+    v["convolution_enabled"] = v["loudness_enabled"] = False
+    if v["volume_mode"] == "hardware" and not v["mixer_control"]:
+        v["volume_mode"] = "software"
+if v["volume_mode"] == "hardware":  # andere DAC dan toen de regelaar werd gekozen?
+    name, _, idx = v["mixer_control"].rpartition(",")
+    if subprocess.run(["amixer", "-c", dev["card"], "sget", f"'{name}',{idx}"], capture_output=True).returncode:
+        print("Hardwareregelaar niet gevonden op deze DAC, softwarevolume gebruikt:", name, file=sys.stderr)
+        v["volume_mode"] = "software"
+c.write_atomic(c.CONF, c.generate(v, dev), 0o640)
+if os.geteuid() == 0:
+    os.chown(c.CONF, 0, grp.getgrnam("shairport-sync").gr_gid)
+print("Uitgang:", dev["id"])

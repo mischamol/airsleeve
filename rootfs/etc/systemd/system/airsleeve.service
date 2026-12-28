@@ -1,0 +1,14 @@
+[Unit]
+Description=AirSleeve web-GUI
+After=dbus.service network.target
+
+[Service]
+User=airsleeve
+ExecStart=/usr/lib/airsleeve/server.py
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=3
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

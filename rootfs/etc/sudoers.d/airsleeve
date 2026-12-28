@@ -1,0 +1,2 @@
+airsleeve ALL=(root) NOPASSWD: /usr/lib/airsleeve/helper
+Defaults:airsleeve !syslog, !pam_session

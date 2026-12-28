@@ -1,0 +1,11 @@
+[Unit]
+Description=AirSleeve: cloud-init uitzetten na de eerste start
+After=cloud-final.service
+ConditionPathExists=!/etc/cloud/cloud-init.disabled
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'touch /etc/cloud/cloud-init.disabled'
+
+[Install]
+WantedBy=cloud-init.target

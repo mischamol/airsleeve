@@ -1,0 +1,72 @@
+#!/usr/bin/python3
+"""Toont de web-GUI schermvullend met labwc en Chromium. Alles van de browser staat in RAM."""
+import glob, os, re, subprocess, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common as c
+
+RT = "/run/airsleeve-kiosk"
+
+
+def conf():
+    """settings.json is alleen leesbaar voor de GUI; die zet de kioskwaarden in /run."""
+    v = {s["key"]: s["default"] for s in c.SCHEMA if s["group"] == "display"}
+    try:
+        import json
+        with open(f"{c.RUN}/kiosk.json") as f:
+            v.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    return v
+
+
+def connected():
+    out = [re.sub(r".*/card\d+-", "", os.path.dirname(p)) for p in sorted(glob.glob("/sys/class/drm/card*-*/status"))
+           if c._read(p) == "connected"]
+    return sorted((o for o in out if not o.startswith("Writeback")), key=lambda o: not o.startswith("DSI"))
+
+
+def run():
+    v = conf()
+    while not (outs := connected()):  # geen scherm: niets starten, wel wachten op aansluiten
+        time.sleep(10)
+    want = v["kiosk_output"] if v["kiosk_output"] in outs else outs[0]
+    os.makedirs(f"{RT}/labwc", exist_ok=True)
+    with open(f"{RT}/labwc/rc.xml", "w") as f:
+        f.write(f"""<?xml version="1.0"?>
+<labwc_config>
+  <core><decoration>none</decoration></core>
+  <touch mapToOutput="{want}" mouseEmulation="no"/>
+  <keyboard><keybind key="A-F4"><action name="None"/></keybind></keyboard>
+  <mouse/>
+</labwc_config>
+""")
+    os.environ.update(XDG_CACHE_HOME=f"{RT}/cache", XDG_CONFIG_HOME=f"{RT}/config", KIOSK_OUTPUT=want, KIOSK_OFF=" ".join(o for o in outs if o != want),
+                      KIOSK_TRANSFORM=v["kiosk_rotation"], KIOSK_SCALE=str(v["kiosk_scale"] / 100))
+    os.execvp("labwc", ["labwc", "-C", f"{RT}/labwc", "-S", f"{os.path.abspath(__file__)} session"])
+
+
+def session():
+    e = os.environ
+    subprocess.run(["wlr-randr", "--output", e["KIOSK_OUTPUT"], "--transform", e["KIOSK_TRANSFORM"]])
+    for o in e["KIOSK_OFF"].split():
+        subprocess.run(["wlr-randr", "--output", o, "--off"])
+    import urllib.request
+    for _ in range(60):
+        try:
+            urllib.request.urlopen("http://localhost/", timeout=2).close()
+            break
+        except OSError:
+            time.sleep(0.5)
+    os.execvp("chromium", ["chromium", "--kiosk", "--ozone-platform=wayland", f"--user-data-dir={RT}/profile", f"--disk-cache-dir={RT}/cache",
+              "--disk-cache-size=20000000", f"--force-device-scale-factor={e['KIOSK_SCALE']}", "--no-first-run", "--no-default-browser-check",
+              "--noerrdialogs", "--disable-infobars", "--disable-session-crashed-bubble", "--password-store=basic", "--disable-pinch",
+              "--overscroll-history-navigation=0", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
+              "--disable-component-update", "--disable-background-networking", "--disable-sync", "--disable-breakpad", "--lang=nl",
+              "--app=http://localhost/?kiosk=1"])  # --app: gewone vensters zijn minimaal 500 punten breed
+
+
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "enabled":
+    sys.exit(0 if conf()["kiosk_enabled"] else 1)
+{"run": run, "session": session}[cmd]()

@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -I
+"""Het enige onderdeel dat als root draait. Vaste opdrachten, alle invoer wordt gecontroleerd."""
+import json, os, re, subprocess, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/usr/lib/airsleeve")
+import common as c
+
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
+
+
+def run(*a, **kw):
+    return subprocess.run(a, env=ENV, text=True, capture_output=True, timeout=60, **kw)
+
+
+def must(*a, **kw):
+    r = run(*a, **kw)
+    if r.returncode:
+        raise c.Invalid((r.stderr or r.stdout).strip()[-300:] or "Opdracht mislukt")
+    return r.stdout
+
+
+def boot_config(d):
+    text = c.boot_text(d["hat"], d["params"], bool(d["onboard"]))
+    try:
+        if open(c.BOOT_TXT).read() == text:
+            return
+    except FileNotFoundError:
+        pass
+    c.write_atomic(c.BOOT_TXT, text)
+    os.sync()
+
+
+def hostname(d):
+    n = d["name"]
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?", n):
+        raise c.Invalid("Hostnaam: alleen kleine letters, cijfers en streepjes")
+    must("hostnamectl", "set-hostname", n)
+    with open("/etc/hosts") as f:
+        lines = [l for l in f.read().splitlines() if not l.startswith("127.0.1.1")]
+    c.write_atomic("/etc/hosts", "\n".join(lines + [f"127.0.1.1\t{n}"]) + "\n")
+    run("systemctl", "restart", "avahi-daemon")
+
+
+def wifi_connect(d):
+    ssid, pw, country = d["ssid"], d["password"], d["country"]
+    if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or re.search(r"[\x00-\x1f]", ssid):
+        raise c.Invalid("Ongeldige netwerknaam")
+    if pw and not re.fullmatch(r"[\x20-\x7e]{8,63}", pw):
+        raise c.Invalid("Een wifi-wachtwoord heeft 8 tot 63 tekens")
+    if not re.fullmatch(r"[A-Z]{2}", country):
+        raise c.Invalid("Ongeldige landcode")
+    run("raspi-config", "nonint", "do_wifi_country", country)
+    run("rfkill", "unblock", "wifi")
+    must("nmcli", "radio", "wifi", "on")
+    # Wachtwoord via stdin, zodat het niet in de proceslijst staat.
+    r = run("nmcli", "--wait", "45", "--ask", "device", "wifi", "connect", ssid, input=pw + "\n")
+    if r.returncode:
+        run("nmcli", "connection", "delete", "id", ssid)
+        raise c.Invalid("Verbinden mislukt. Controleer het wachtwoord en het bereik.")
+
+
+def wifi_forget(d):
+    known = [l.split(":")[0] for l in must("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show").splitlines()
+             if l.endswith("wireless")]
+    if d["uuid"] not in known:
+        raise c.Invalid("Onbekend netwerk")
+    must("nmcli", "connection", "delete", "uuid", d["uuid"])
+
+
+VERBS = {
+    "restart-airplay": lambda d: must("systemctl", "restart", "shairport-sync"),
+    "restart-kiosk": lambda d: must("systemctl", "restart", "airsleeve-kiosk"),
+    "reboot": lambda d: must("systemctl", "reboot"),
+    "poweroff": lambda d: must("systemctl", "poweroff"),
+    "alsa-store": lambda d: must("alsactl", "store"),
+    "wifi-scan": lambda d: run("nmcli", "device", "wifi", "rescan") and None,
+    "boot-config": boot_config, "hostname": hostname,
+    "wifi-connect": wifi_connect, "wifi-forget": wifi_forget,
+}
+
+try:
+    fn = VERBS[sys.argv[1]]
+    fn(json.loads(sys.stdin.read(65536) or "{}"))
+except c.Invalid as e:
+    print(e, file=sys.stderr)
+    sys.exit(3)
+except (IndexError, KeyError, TypeError, ValueError):
+    print("Ongeldige opdracht", file=sys.stderr)
+    sys.exit(2)
