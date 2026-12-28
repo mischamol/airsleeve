@@ -1,5 +1,5 @@
 [Unit]
-Description=AirSleeve web-GUI
+Description=AirSleeve web GUI
 After=dbus.service network.target
 
 [Service]

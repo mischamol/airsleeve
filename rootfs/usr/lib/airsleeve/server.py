@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Web-GUI en API van AirSleeve. Praat via D-Bus met shairport-sync."""
+"""Web GUI and API of AirSleeve. Talks to shairport-sync over D-Bus."""
 import asyncio, hashlib, ipaddress, json, logging, os, re, socket, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,14 +24,14 @@ async def sh(*args, stdin=None, timeout=60):
         out, err = await asyncio.wait_for(p.communicate((stdin or "").encode()), timeout)
     except asyncio.TimeoutError:
         p.kill()
-        raise c.Invalid("Opdracht duurde te lang")
+        raise c.Invalid("The command took too long")
     return p.returncode, out.decode(errors="replace"), err.decode(errors="replace")
 
 
 async def helper(verb, **data):
     rc, _, err = await sh("sudo", "-n", f"{c.LIB}/helper", verb, stdin=json.dumps(data), timeout=90)
     if rc:
-        raise c.Invalid(err.strip() or "Opdracht mislukt")
+        raise c.Invalid(err.strip() or "The command failed")
 
 
 def plain(v):
@@ -99,14 +99,14 @@ class App:
             timeout = 3 if self.clients and self.player.get("status") == "Playing" else 30
             try:
                 await asyncio.wait_for(self.refresh_ev.wait(), timeout)
-                await asyncio.sleep(0.12)  # signalen komen in groepjes
+                await asyncio.sleep(0.12)  # signals arrive in bursts
             except asyncio.TimeoutError:
                 pass
             self.refresh_ev.clear()
             try:
                 new = await self.read_player()
             except Exception as e:
-                log.debug("speler niet bereikbaar: %s", e)
+                log.debug("player not reachable: %s", e)
                 new = {"running": False}
             if new != self.player:
                 if new.get("status") == "Playing" and self.player.get("status") != "Playing":
@@ -129,7 +129,7 @@ class App:
         vol = rc.get("AirplayVolume", -144.0)
         first = lambda k: ", ".join(x for x in meta.get(k, []) if x)
         length = meta.get("mpris:length", 0) / 1e6
-        if not length:  # klassiek AirPlay geeft soms alleen begin/nu/eind in frames van 44,1 kHz
+        if not length:  # classic AirPlay sometimes only gives start/now/end in 44.1 kHz frames
             m = re.fullmatch(r"(\d+)/\d+/(\d+)", rc.get("ProgressString") or "")
             length = ((int(m[2]) - int(m[1])) % 2**32) / 44100 if m else 0
         return {
@@ -164,7 +164,7 @@ class App:
         if mime:
             self.art = (hashlib.sha1(data).hexdigest()[:16], mime, data)
 
-    # -- Gebeurtenissen naar browsers --
+    # -- Events to browsers --
     def push(self, kind, data):
         msg = f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
         for q in list(self.clients):
@@ -183,12 +183,12 @@ class App:
             warn = c.check(self.settings, c.ir_list())
         except c.Invalid as e:
             warn = [{"text": str(e)}]
-        # De GUI is open: het AirPlay-wachtwoord gaat er wel in, maar nooit meer uit.
+        # The GUI is open: the AirPlay password can be set, but is never sent back.
         return {"values": {**self.settings, "password": ""}, "password_set": bool(self.settings["password"]), "warnings": warn}
 
     # -- Audio --
     async def device_loop(self):
-        """Volgt in- en uitpluggen; leest alleen procfs, dus geen SD-verkeer."""
+        """Follows plugging and unplugging; only reads procfs, so no SD card traffic."""
         while True:
             await asyncio.sleep(4)
             devs = c.devices()
@@ -201,20 +201,20 @@ class App:
             self.devs = devs
             self.push("devices", {})
             if (after or {}).get("id") != (before or {}).get("id"):
-                log.info("uitgang gewijzigd naar %s", after and after["id"])
+                log.info("output changed to %s", after and after["id"])
                 try:
                     await helper("restart-airplay")
                 except c.Invalid as e:
                     log.warning("%s", e)
 
     def _boot_snapshot(self):
-        """Onthoudt de opstartconfiguratie waarmee deze sessie is gestart."""
+        """Remembers the boot configuration this session started with."""
         p = f"{c.RUN}/boot-config"
         if not os.path.exists(p):
             c.write_atomic(p, c._read(c.BOOT_TXT))
         return c._read(p)
 
-    # -- Scherm --
+    # -- Screen --
     def write_kiosk(self):
         c.write_atomic(f"{c.RUN}/kiosk.json", json.dumps({k: v for k, v in self.settings.items() if k.startswith("kiosk_")}))
 
@@ -256,16 +256,16 @@ async def body(req):
     try:
         d = await req.json()
     except ValueError:
-        raise c.Invalid("Ongeldige aanvraag")
+        raise c.Invalid("Invalid request")
     if not isinstance(d, dict):
-        raise c.Invalid("Ongeldige aanvraag")
+        raise c.Invalid("Invalid request")
     return d
 
 
 @web.middleware
 async def guard(req, handler):
-    """De GUI is open voor het hele netwerk, maar niet voor willekeurige websites in de browser
-    van een huisgenoot: controleer Host (DNS-rebinding) en Origin (CSRF)."""
+    """The GUI is open to the whole network, but not to arbitrary websites in the browser
+    of someone in the house: check Host (DNS rebinding) and Origin (CSRF)."""
     host = req.host.rsplit(":", 1)[0].strip("[]").lower() if not req.host.endswith("]") else req.host.strip("[]")
     own = socket.gethostname().lower()
     try:
@@ -274,11 +274,11 @@ async def guard(req, handler):
     except ValueError:
         good = host == "localhost" or host.split(".")[0] == own or host.endswith(".local")
     if not good:
-        return web.Response(status=403, text="Onbekende hostnaam")
+        return web.Response(status=403, text="Unknown hostname")
     if req.method not in ("GET", "HEAD"):
         origin = req.headers.get("Origin")
         if (origin and origin.split("://")[-1] != req.host) or req.headers.get("X-Requested-With") != "airsleeve":
-            return web.Response(status=403, text="Aanvraag van een andere website geweigerd")
+            return web.Response(status=403, text="Request from another website refused")
     try:
         r = await handler(req)
     except c.Invalid as e:
@@ -339,9 +339,9 @@ async def volume(req):
     try:
         p = float((await body(req)).get("value"))
     except (TypeError, ValueError):
-        raise c.Invalid("Ongeldig volume")
+        raise c.Invalid("Invalid volume")
     if not 0 <= p <= 100:
-        raise c.Invalid("Ongeldig volume")
+        raise c.Invalid("Invalid volume")
     db = -144.0 if p == 0 else -30.0 + p * 0.3
     await dbus_try(A.call(SPS, SPS_PATH, RC, "SetAirplayVolume", "d", [db]))
     A.refresh_ev.set()
@@ -351,12 +351,12 @@ async def volume(req):
 async def dbus_try(coro):
     if not A.bus:
         coro.close()
-        raise c.Invalid("AirPlay is niet actief")
+        raise c.Invalid("AirPlay is not running")
     try:
         return await coro
     except (RuntimeError, asyncio.TimeoutError) as e:
-        log.info("bediening: %s", e)
-        raise c.Invalid("Het afspelende apparaat reageert niet op deze opdracht")
+        log.info("control: %s", e)
+        raise c.Invalid("The playing device does not respond to this command")
 
 
 @routes.post("/api/player/{cmd}")
@@ -378,7 +378,7 @@ async def command(req):
     return ok()
 
 
-# ---- Instellingen ----
+# ---- Settings ----
 @routes.get("/api/settings")
 async def get_settings(req):
     return ok({"schema": c.SCHEMA, **A.settings_view()})
@@ -409,14 +409,14 @@ async def patch_settings(req):
         restart = any(not c.BY_KEY[k].get("live") and not c.BY_KEY[k].get("scope") for k in changed)
         if not restart and any(c.BY_KEY[k].get("live") for k in changed):
             try:
-                # Eerst bestanden en getallen, dan pas de schakelaars.
+                # Files and numbers first, then the switches.
                 if "ir_files" in changed:
                     await A.set_prop(SPS, "ConvolutionImpulseResponseFiles", "s", c.ir_setting(new))
                 for k in sorted(changed & LIVE.keys(), key=lambda k: k.endswith("enabled")):
                     name, sig = LIVE[k]
                     await A.set_prop(SPS, name, sig, new[k])
             except Exception as e:
-                log.info("live aanpassen lukte niet (%s), herstart", e)
+                log.info("live change failed (%s), restarting", e)
                 restart = True
         if restart:
             await helper("restart-airplay")
@@ -457,7 +457,7 @@ def parse_mixer(text):
             ctl["value"] = (re.search(r"Item0: '(.*)'", block) or ["", ""])[1]
         if len(ctl) > 2:
             out.append(ctl)
-    # 'Digital' (PCM51xx) en regelaars met dB-schaal zijn de beste keuze voor volume.
+    # 'Digital' (PCM51xx) and controls with a dB scale are the best choice for volume.
     return sorted(out, key=lambda x: (not x.get("volume"), x["name"] not in ("Digital", "Master", "PCM"),
                                       not (x.get("volume") or {}).get("db")))
 
@@ -469,7 +469,7 @@ async def mixer(card):
 
 def card_param(d):
     if d.get("card") not in {x["card"] for x in A.devs}:
-        raise c.Invalid("Onbekende geluidskaart")
+        raise c.Invalid("Unknown sound card")
     return d["card"]
 
 
@@ -490,7 +490,7 @@ async def set_hat(req):
     d = await body(req)
     hat, params, onboard = d.get("hat"), d.get("params", []), d.get("onboard", True)
     if not isinstance(params, list) or not all(isinstance(p, str) for p in params):
-        raise c.Invalid("Ongeldige HAT-opties")
+        raise c.Invalid("Invalid HAT options")
     c.boot_text(hat, params, onboard)
     await helper("boot-config", hat=hat, params=params, onboard=bool(onboard))
     return ok({"reboot_needed": c._read(c.BOOT_TXT) != A.boot_at_start})
@@ -502,7 +502,7 @@ async def set_mixer(req):
     card = card_param(d)
     ctl = next((m for m in await mixer(card) if m["id"] == d.get("id")), None)
     if not ctl:
-        raise c.Invalid("Onbekende regelaar")
+        raise c.Invalid("Unknown control")
     v = d.get("value")
     if d.get("part") == "volume" and "volume" in ctl and type(v) is int and 0 <= v <= 100:
         arg = f"{v}%"
@@ -511,11 +511,11 @@ async def set_mixer(req):
     elif d.get("part") == "enum" and v in ctl.get("enum", []):
         arg = v
     else:
-        raise c.Invalid("Ongeldige waarde")
+        raise c.Invalid("Invalid value")
     name, idx = ctl["id"].rsplit(",", 1)
     rc, _, err = await sh("amixer", "-q", "-c", card, "sset", f"'{name}',{idx}", "--", arg)
     if rc:
-        raise c.Invalid(err.strip() or "Instellen mislukt")
+        raise c.Invalid(err.strip() or "Could not apply the setting")
     global store_task
     if store_task:
         store_task.cancel()
@@ -530,18 +530,18 @@ store_task = None
 async def test_tone(req):
     side = (await body(req)).get("side")
     if side not in ("left", "right"):
-        raise c.Invalid("Ongeldig kanaal")
+        raise c.Invalid("Invalid channel")
     dev = c.resolve_device(A.settings["output_device"], c.devices())
     if not dev:
-        raise c.Invalid("Geen audio-uitgang gevonden")
+        raise c.Invalid("No audio output found")
     if A.player.get("status") == "Playing" or dev["busy"]:
-        raise c.Invalid("De uitgang is in gebruik. Stop eerst de muziek.")
+        raise c.Invalid("The output is in use. Stop the music first.")
     path = f"{c.RUN}/test-{side}.wav"
     if not os.path.exists(path):
         make_tone(path, side)
     rc, _, err = await sh("aplay", "-q", "-D", dev["id"].replace("hw:", "plughw:", 1), path, timeout=10)
     if rc:
-        raise c.Invalid("Afspelen mislukt: " + (err.strip().splitlines() or ["onbekende fout"])[-1])
+        raise c.Invalid("Playback failed: " + (err.strip().splitlines() or ["unknown error"])[-1])
     return ok()
 
 
@@ -551,7 +551,7 @@ def make_tone(path, side):
     a = array.array("h")
     for i in range(n):
         env = min(1, i / 2400, (n - i) / 2400)
-        s = int(3200 * env * math.sin(2 * math.pi * 440 * i / rate))  # circa -20 dBFS
+        s = int(3200 * env * math.sin(2 * math.pi * 440 * i / rate))  # about -20 dBFS
         a.extend((s, 0) if side == "left" else (0, s))
     with wave.open(path, "wb") as w:
         w.setnchannels(2), w.setsampwidth(2), w.setframerate(rate), w.writeframes(a.tobytes())
@@ -566,11 +566,11 @@ async def get_ir(req):
 async def add_ir(req):
     part = await (await req.multipart()).next()
     if not part or part.name != "file" or not part.filename:
-        raise c.Invalid("Geen bestand ontvangen")
+        raise c.Invalid("No file received")
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(part.filename)).lstrip("._-")
     path = c.ir_path(stem)
     if os.path.exists(path):
-        raise c.Invalid("Er bestaat al een impulsrespons met deze naam")
+        raise c.Invalid("An impulse response with this name already exists")
     tmp = f"{c.RUN}/upload-{os.urandom(4).hex()}"
     size = 0
     try:
@@ -578,10 +578,10 @@ async def add_ir(req):
             while chunk := await part.read_chunk(65536):
                 size += len(chunk)
                 if size > 32 << 20:
-                    raise c.Invalid("Bestand is te groot (maximaal 32 MB)")
+                    raise c.Invalid("File is too large (32 MB maximum)")
                 f.write(chunk)
         if not c.sound_info(tmp):
-            raise c.Invalid("Dit is geen leesbaar audiobestand (gebruik WAV, FLAC of AIFF)")
+            raise c.Invalid("This is not a readable audio file (use WAV, FLAC or AIFF)")
         os.makedirs(c.IR_DIR, exist_ok=True)
         with open(tmp, "rb") as src, open(path, "wb") as dst:
             dst.write(src.read())
@@ -596,7 +596,7 @@ async def add_ir(req):
 async def del_ir(req):
     name = req.match_info["name"]
     if name in A.settings["ir_files"]:
-        raise c.Invalid("Deze impulsrespons is nog in gebruik")
+        raise c.Invalid("This impulse response is still in use")
     try:
         os.unlink(c.ir_path(name))
     except FileNotFoundError:
@@ -604,7 +604,7 @@ async def del_ir(req):
     return ok(c.ir_list())
 
 
-# ---- Systeem ----
+# ---- System ----
 @routes.get("/api/system")
 async def system(req):
     mem = dict(re.findall(r"(\w+):\s+(\d+)", c._read("/proc/meminfo")))
@@ -616,7 +616,7 @@ async def system(req):
     outs = [o for o in sorted(os.listdir("/sys/class/drm")) if re.match(r"card\d+-", o)
             and c._read(f"/sys/class/drm/{o}/status") == "connected"] if os.path.isdir("/sys/class/drm") else []
     return ok({
-        "model": c._read("/proc/device-tree/model") or "Onbekend", "hostname": socket.gethostname(), "uptime": up,
+        "model": c._read("/proc/device-tree/model") or "Unknown", "hostname": socket.gethostname(), "uptime": up,
         "temp": int(c._read("/sys/class/thermal/thermal_zone0/temp") or 0) / 1000 or None,
         "load": os.getloadavg()[0], "mem_total": int(mem["MemTotal"]) * 1024, "mem_free": int(mem["MemAvailable"]) * 1024,
         "disk_total": st.f_blocks * st.f_frsize, "disk_free": st.f_bavail * st.f_frsize, "written": written,
@@ -676,7 +676,7 @@ async def wifi(req):
 @routes.post("/api/wifi/connect")
 async def wifi_connect(req):
     d = await body(req)
-    await helper("wifi-connect", ssid=d.get("ssid", ""), password=d.get("password", ""), country=d.get("country", "NL"))
+    await helper("wifi-connect", ssid=d.get("ssid", ""), password=d.get("password", ""), country=d.get("country", ""))
     return ok()
 
 

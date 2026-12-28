@@ -1,5 +1,5 @@
 [Unit]
-Description=AirSleeve op het lokale scherm
+Description=AirSleeve on the local screen
 After=airsleeve.service systemd-user-sessions.service dbus.service systemd-logind.service
 Wants=airsleeve.service
 StartLimitIntervalSec=0
@@ -17,7 +17,7 @@ UtmpIdentifier=tty7
 UtmpMode=user
 RuntimeDirectory=airsleeve-kiosk
 ExecCondition=/usr/lib/airsleeve/kiosk enabled
-# Eigen virtuele terminal: Imager/cloud-init heeft de loginprompt op tty1 nodig.
+# Its own virtual terminal: Imager/cloud-init needs the login prompt on tty1.
 ExecStartPre=+/usr/bin/chvt 7
 ExecStart=/usr/lib/airsleeve/kiosk run
 Restart=always

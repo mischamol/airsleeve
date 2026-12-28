@@ -1,6 +1,6 @@
 #!/bin/bash
-# Maakt van het image een variant die in QEMU start: gewone Debian-kernel erbij, verder ongewijzigd.
-#   test-image.sh IMAGE.img UITVOERMAP   (als root in de bouw-VM; vereist linux-image-arm64)
+# Creates a variant of the image that boots in QEMU: adds the stock Debian kernel, otherwise unchanged.
+#   test-image.sh IMAGE.img OUTPUT_DIR   (as root in the build VM; requires linux-image-arm64)
 set -euo pipefail
 K=$(ls /lib/modules | grep -v cloud | sort -V | tail -1); T=$2/test.img; M=/mnt/pi-test
 cp --sparse=always "$1" "$T"; truncate -s +600M "$T"; parted -s "$T" resizepart 2 100%
@@ -11,16 +11,16 @@ printf 'snd-aloop\nsnd-dummy\n' > $M/etc/modules-load.d/test.conf
 install -d -m700 $M/root/.ssh; cp /home/build/.ssh/authorized_keys $M/root/.ssh/
 mkdir -p $M/etc/systemd/system/multi-user.target.wants
 ln -sf /usr/lib/systemd/system/ssh.service $M/etc/systemd/system/multi-user.target.wants/ssh.service
-# Initramfs maken met de scripts van Pi OS zelf, zodat ook het vergroten van de partitie getest wordt
+# Build the initramfs with Pi OS's own scripts, so that growing the partition is tested too
 cp -a $M/etc/initramfs-tools $M/root/it; printf 'virtio_pci\nvirtio_blk\next4\n' >> $M/root/it/modules; sed -i 's/^MODULES=.*/MODULES=most/' $M/root/it/initramfs.conf; rm -f $M/root/it/conf.d/*; cp "/boot/config-$K" $M/boot/
 systemd-nspawn -q -D $M mkinitramfs -d /root/it -o /root/initrd "$K" 2>&1 | grep -v "missing firmware" || true
 mv $M/root/initrd "$2/initrd"; rm -rf $M/root/it $M/boot/config-$K
 cp "/boot/vmlinuz-$K" "$2/vmlinuz"; chmod 644 "$2/vmlinuz" "$2/initrd"
-# Zoals Raspberry Pi Imager 2.x het doet (cloudinit-rpi): gebruiker, SSH en hostnaam
+# As Raspberry Pi Imager 2.x does it (cloudinit-rpi): user, SSH and hostname
 mount "${L}p1" $M/boot/firmware
 cat > $M/boot/firmware/user-data <<U
 #cloud-config
-hostname: keuken
+hostname: kitchen
 manage_etc_hosts: true
 timezone: Europe/Amsterdam
 users:

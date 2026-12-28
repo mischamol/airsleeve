@@ -1,7 +1,7 @@
 #!/bin/bash
-# Compileert nqptp en shairport-sync tegen de bibliotheken van het Pi OS-image,
-# in een wegwerp-overlay. Resultaat: $OUT/airplay-bins.tar
-# Gebruik (root): compile.sh ROOTFS_RO OUT
+# Compiles nqptp and shairport-sync against the libraries of the Pi OS image,
+# in a throwaway overlay. Result: $OUT/airplay-bins.tar
+# Usage (root): compile.sh ROOTFS_RO OUT
 set -euo pipefail
 cd "$(dirname "$0")"; . ./versions.env
 LOWER=$1; OUT=$2; T=$(mktemp -d /var/tmp/compile.XXXX)

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Het enige onderdeel dat als root draait. Vaste opdrachten, alle invoer wordt gecontroleerd."""
+"""The only part of the GUI that runs as root. Fixed commands, all input is checked."""
 import json, os, re, subprocess, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, "/usr/lib/airsleeve")
@@ -15,7 +15,7 @@ def run(*a, **kw):
 def must(*a, **kw):
     r = run(*a, **kw)
     if r.returncode:
-        raise c.Invalid((r.stderr or r.stdout).strip()[-300:] or "Opdracht mislukt")
+        raise c.Invalid((r.stderr or r.stdout).strip()[-300:] or "The command failed")
     return r.stdout
 
 
@@ -33,7 +33,7 @@ def boot_config(d):
 def hostname(d):
     n = d["name"]
     if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?", n):
-        raise c.Invalid("Hostnaam: alleen kleine letters, cijfers en streepjes")
+        raise c.Invalid("Hostname: lowercase letters, digits and hyphens only")
     must("hostnamectl", "set-hostname", n)
     with open("/etc/hosts") as f:
         lines = [l for l in f.read().splitlines() if not l.startswith("127.0.1.1")]
@@ -44,26 +44,28 @@ def hostname(d):
 def wifi_connect(d):
     ssid, pw, country = d["ssid"], d["password"], d["country"]
     if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or re.search(r"[\x00-\x1f]", ssid):
-        raise c.Invalid("Ongeldige netwerknaam")
+        raise c.Invalid("Invalid network name")
     if pw and not re.fullmatch(r"[\x20-\x7e]{8,63}", pw):
-        raise c.Invalid("Een wifi-wachtwoord heeft 8 tot 63 tekens")
-    if not re.fullmatch(r"[A-Z]{2}", country):
-        raise c.Invalid("Ongeldige landcode")
-    run("raspi-config", "nonint", "do_wifi_country", country)
+        raise c.Invalid("A wifi password has 8 to 63 characters")
+    if country and not re.fullmatch(r"[A-Z]{2}", country):
+        raise c.Invalid("Invalid country code")
+    # Keep a country set in Imager; without one, Pi OS keeps wifi blocked.
+    if country or not run("raspi-config", "nonint", "get_wifi_country").stdout.strip():
+        run("raspi-config", "nonint", "do_wifi_country", country or "NL")
     run("rfkill", "unblock", "wifi")
     must("nmcli", "radio", "wifi", "on")
-    # Wachtwoord via stdin, zodat het niet in de proceslijst staat.
+    # Password through stdin, so it does not show up in the process list.
     r = run("nmcli", "--wait", "45", "--ask", "device", "wifi", "connect", ssid, input=pw + "\n")
     if r.returncode:
         run("nmcli", "connection", "delete", "id", ssid)
-        raise c.Invalid("Verbinden mislukt. Controleer het wachtwoord en het bereik.")
+        raise c.Invalid("Could not connect. Check the password and the signal.")
 
 
 def wifi_forget(d):
     known = [l.split(":")[0] for l in must("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show").splitlines()
              if l.endswith("wireless")]
     if d["uuid"] not in known:
-        raise c.Invalid("Onbekend netwerk")
+        raise c.Invalid("Unknown network")
     must("nmcli", "connection", "delete", "uuid", d["uuid"])
 
 
@@ -85,5 +87,5 @@ except c.Invalid as e:
     print(e, file=sys.stderr)
     sys.exit(3)
 except (IndexError, KeyError, TypeError, ValueError):
-    print("Ongeldige opdracht", file=sys.stderr)
+    print("Invalid command", file=sys.stderr)
     sys.exit(2)

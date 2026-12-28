@@ -12,8 +12,8 @@ class Tests(unittest.TestCase):
         return {**{s["key"]: s["default"] for s in c.SCHEMA}, **kw}
 
     def test_generate(self):
-        t = c.generate(self.v(name='Woon"kamer ${HOME}\\'), DAC)
-        self.assertIn('name = "Woon\\"kamer $${HOME}\\\\";', t)
+        t = c.generate(self.v(name='Living "room ${HOME}\\'), DAC)
+        self.assertIn('name = "Living \\"room $${HOME}\\\\";', t)
         self.assertIn("convolution_gain = -4.0;", t)
         self.assertIn('output_rate = "auto";', t)
         self.assertIn("output_channels = 2;", t)
@@ -69,7 +69,7 @@ class Tests(unittest.TestCase):
         d = c.devices(r)
         self.assertEqual([x["kind"] for x in d], ["hdmi", "i2s", "usb"])
         self.assertEqual(c.resolve_device("auto", d)["id"], "hw:CARD=sndrpihifiberry,DEV=0")
-        self.assertIsNone(c.resolve_device("hw:CARD=weg,DEV=0", d))
+        self.assertIsNone(c.resolve_device("hw:CARD=gone,DEV=0", d))
 
 
 unittest.main()

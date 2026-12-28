@@ -1,5 +1,5 @@
 [Unit]
-Description=AirSleeve: cloud-init uitzetten na de eerste start
+Description=AirSleeve: disable cloud-init after first boot
 After=cloud-final.service
 ConditionPathExists=!/etc/cloud/cloud-init.disabled
 

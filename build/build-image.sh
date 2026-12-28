@@ -1,6 +1,6 @@
 #!/bin/bash
-# Bouwt het AirSleeve-image. Draait als root op Debian/Pi OS arm64 (bijv. in build/vm.sh).
-#   build-image.sh BASIS.img UITVOERMAP
+# Builds the AirSleeve image. Runs as root on Debian/Pi OS arm64 (for example in build/vm.sh).
+#   build-image.sh BASE.img OUTPUT_DIR
 set -euo pipefail
 BASE=$(readlink -f "$1"); mkdir -p "$2"; OUT=$(readlink -f "$2")
 cd "$(dirname "$0")"; . ./versions.env; SRC=$(readlink -f ..)
@@ -8,26 +8,26 @@ IMG=$OUT/work.img; M=/mnt/airsleeve
 cleanup() { mountpoint -q $M/boot/firmware && umount $M/boot/firmware; mountpoint -q $M && umount $M; [ -n "${LOOP:-}" ] && losetup -d "$LOOP"; true; }
 trap cleanup EXIT
 for x in git rsync parted partx zerofree systemd-nspawn e2fsck; do
-  command -v $x >/dev/null || { echo "Ontbreekt: $x. Doe: apt install git rsync parted zerofree e2fsprogs systemd-container xz-utils"; exit 1; }
+  command -v $x >/dev/null || { echo "Missing: $x. Run: apt install git rsync parted zerofree e2fsprogs systemd-container xz-utils"; exit 1; }
 done
 step() { echo "=== $(date +%T) $*"; }
 
-step "Kopie van Pi OS Lite, vergroot om in te bouwen"
+step "Copy of Pi OS Lite, enlarged to build in"
 cp --sparse=always "$BASE" "$IMG"; truncate -s 5500M "$IMG"
 parted -s "$IMG" resizepart 2 100%
 LOOP=$(losetup -fP --show "$IMG"); e2fsck -fp "${LOOP}p2" >/dev/null || true; resize2fs "${LOOP}p2" >/dev/null 2>&1
 mkdir -p $M; mount "${LOOP}p2" $M; mount "${LOOP}p1" $M/boot/firmware
 
-[ -f "$OUT/airplay-bins.tar" ] || { step "Compileren"; ./compile.sh $M "$OUT"; }
+[ -f "$OUT/airplay-bins.tar" ] || { step "Compiling"; ./compile.sh $M "$OUT"; }
 
-step "Pakketten"
+step "Packages"
 cp "$OUT/runtime-deps.txt" $M/root/deps.txt
 cat > $M/root/in.sh <<'IN'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
-# Compilers, headers en debugtools horen niet in een speler; brcm-, mediatek- en realtek-firmware blijft.
-# gcc-*-base blijft: libgcc-s1 (en dus alles) hangt ervan af.
+# A player needs no compilers, headers or debug tools; brcm, mediatek and realtek firmware stays.
+# gcc-*-base stays: libgcc-s1 (and so everything) depends on it.
 apt-get purge -y -qq --autoremove $(dpkg-query -W -f='${db:Status-Abbrev}${Package}\n' | sed -n 's/^ii //p' \
   | grep -E '^(gdb|mkvtoolnix|rpi-connect-lite|firmware-atheros|firmware-libertas|build-essential|man-db|manpages.*|python3-typeshed|(gcc|g\+\+|cpp)(-.*)?|linux-(headers|kbuild)-.*)$' \
   | grep -vE '^gcc-[0-9]+-base$') >/dev/null
@@ -38,7 +38,7 @@ rm -f /usr/sbin/policy-rc.d
 IN
 systemd-nspawn -q --resolv-conf=replace-host -D $M bash /root/in.sh
 
-step "Shairport Sync, log2ram en AirSleeve"
+step "Shairport Sync, log2ram and AirSleeve"
 tar -C $M --no-same-owner --keep-directory-symlink -xf "$OUT/airplay-bins.tar"
 L=$(mktemp -d); git -c advice.detachedHead=false clone -q --depth 1 -b "$LOG2RAM_TAG" https://github.com/azlux/log2ram "$L"
 mkdir -p $M/usr/local/bin
@@ -60,43 +60,43 @@ useradd -r -M -d /var/lib/airsleeve -s /usr/sbin/nologin -U -G audio,video,netde
 useradd -r -M -d /run/airsleeve-kiosk -s /usr/sbin/nologin -U -G video,render,input kiosk
 setcap cap_net_bind_service=+ep /usr/bin/nqptp
 visudo -cq
-# Aan
+# On
 systemctl enable -q nqptp shairport-sync airsleeve airsleeve-kiosk airsleeve-firstboot avahi-daemon log2ram log2ram-daily.timer
 systemctl set-default -q multi-user.target
-# Uit: periodieke schrijvers en diensten die een speler niet nodig heeft
-# (maskeren, want bij de eerste start zet systemd uitgeschakelde diensten weer aan)
+# Off: periodic writers and services a player does not need
+# (masked, because systemd re-enables disabled services on first boot)
 systemctl mask -q userconfig.service bluetooth.service udisks2.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
   e2scrub_all.timer e2scrub_reap.service \
-  systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service  # NetworkManager doet het netwerk
-# Hostnaam (Imager kan hem overschrijven)
+  systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service  # NetworkManager handles the network
+# Hostname (Imager can override it)
 echo airsleeve > /etc/hostname; sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tairsleeve/' /etc/hosts
-# Tijdelijke mappen in RAM
+# Temporary directories in RAM
 sed -i '/^tmpfs/d' /etc/fstab
 printf 'tmpfs /tmp tmpfs defaults,noatime,nosuid,nodev,size=30%% 0 0\ntmpfs /var/tmp tmpfs defaults,noatime,nosuid,nodev,size=10%% 0 0\n' >> /etc/fstab
 sed -i 's/\(\sext4\s\+\)defaults,noatime/\1defaults,noatime,commit=120/' /etc/fstab
-# Opstartconfiguratie voor HATs
-printf '# Beheerd door AirSleeve (Instellingen > Uitgang).\ndtoverlay=\n' > /boot/firmware/airsleeve.txt
+# Boot configuration for HATs
+printf '# Managed by AirSleeve (Output tab).\ndtoverlay=\n' > /boot/firmware/airsleeve.txt
 grep -q '^include airsleeve.txt' /boot/firmware/config.txt || printf '\n[all]\ninclude airsleeve.txt\n' >> /boot/firmware/config.txt
 sed -i 's/console=tty1/console=tty3 quiet loglevel=3 vt.global_cursor_default=0 consoleblank=0/' /boot/firmware/cmdline.txt
-# Controle: bestaan alle overlays uit de HAT-lijst?
+# Check that every overlay in the HAT list exists
 python3 - <<'P'
 import json, os
 h = json.load(open("/usr/lib/airsleeve/hats.json"))
 miss = [x["overlay"] for x in h if not os.path.exists(f"/boot/firmware/overlays/{x['overlay']}.dtbo")]
 assert not miss, miss
-print(len(h), "HATs, alle overlays aanwezig")
+print(len(h), "HATs, all overlays present")
 P
 /usr/bin/shairport-sync -V; /usr/bin/nqptp -V
-# Opruimen
+# Clean up
 apt-get clean; rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /usr/share/doc/*/changelog* /usr/share/man/* /var/log/journal/* /root/in.sh /root/deps.txt
 find /var/log -type f -delete; rm -f /etc/ssh/ssh_host_*
-# 'uninitialized' = eerste start: dan pas maakt Pi OS SSH-sleutels en vergroot het de partitie.
+# 'uninitialized' marks a first boot: only then does Pi OS create SSH keys and grow the partition.
 echo uninitialized > /etc/machine-id; chmod 444 /etc/machine-id
 IN
 systemd-nspawn -q --resolv-conf=replace-host -D $M bash /root/in.sh
 rm -f $M/root/in.sh; grep -qx uninitialized $M/etc/machine-id; du -xsh $M | cut -f1; fstrim $M || true
 
-step "Verkleinen"
+step "Shrinking"
 umount $M/boot/firmware $M
 e2fsck -fp "${LOOP}p2" >/dev/null || true
 resize2fs -M "${LOOP}p2" >/dev/null 2>&1
@@ -108,4 +108,4 @@ echo Yes | parted ---pretend-input-tty "$IMG" unit s resizepart 2 ${END}s >/dev/
 truncate -s $(((END + 1) * 512)) "$IMG"
 LOOP=$(losetup -fP --show "$IMG"); e2fsck -fn "${LOOP}p2"; losetup -d "$LOOP"; LOOP=
 mv "$IMG" "$OUT/airsleeve-$IMAGE_VERSION.img"; ls -lh "$OUT"
-step "Klaar"
+step "Done"

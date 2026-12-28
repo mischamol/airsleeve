@@ -1,4 +1,4 @@
-"""Gedeelde kern: instellingenschema, opslag, audioapparaten en config-generator."""
+"""Shared core: settings schema, storage, audio devices and config generator."""
 import ctypes, json, os, re, tempfile
 
 STATE = os.environ.get("AIRSLEEVE_STATE", "/var/lib/airsleeve")
@@ -11,100 +11,100 @@ BOOT_TXT = "/boot/firmware/airsleeve.txt"
 
 
 class Invalid(ValueError):
-    """Ongeldige invoer; de tekst is bedoeld voor de gebruiker."""
+    """Invalid input; the message is shown to the user."""
 
 
 # ---- Schema -----------------------------------------------------------------
-# conf: pad in shairport-sync.conf. Waarde None/"" = weglaten (shairport-standaard).
-# kind bepaalt validatie en weergave; "yn"/"onoff" zijn schakelaars.
+# conf: path in shairport-sync.conf. A value of None/"" is left out (shairport default).
+# kind determines validation and display; "yn"/"onoff" are switches.
 def S(key, group, label, kind, default, conf=None, **kw):
     return dict(key=key, group=group, label=label, kind=kind, default=default, conf=conf, **kw)
 
 
 SCHEMA = [
-    S("name", "airplay", "Naam in AirPlay", "str", "%H", "general.name", max=50,
-      help="%H wordt vervangen door de hostnaam."),
-    S("password", "airplay", "AirPlay-wachtwoord", "str", "", "general.password", max=64,
-      help="Leeg laten voor geen wachtwoord."),
+    S("name", "airplay", "AirPlay name", "str", "%H", "general.name", max=50,
+      help="%H is replaced by the hostname."),
+    S("password", "airplay", "AirPlay password", "str", "", "general.password", max=64,
+      help="Leave empty for no password."),
     S("service_type", "airplay", "Protocol", "enum", "auto", "general.service_type",
-      options=[["auto", "Automatisch (AirPlay 2)"], ["airplay2", "Alleen AirPlay 2"], ["classic", "Klassiek (AirPlay 1)"]],
-      help="Klassiek is nodig voor bijvoorbeeld Apple Music op Windows."),
-    S("playback_mode", "airplay", "Kanalen", "enum", "stereo", "general.playback_mode",
-      options=[["stereo", "Stereo"], ["mono", "Mono"], ["reverse stereo", "Links/rechts omgewisseld"],
-               ["both left", "Beide links"], ["both right", "Beide rechts"]]),
-    S("allow_session_interruption", "airplay", "Ander apparaat mag overnemen", "yn", False,
-      "sessioncontrol.allow_session_interruption", help="Alleen voor klassiek AirPlay; AirPlay 2 staat dit altijd toe."),
-    S("session_timeout", "airplay", "Sessie vrijgeven na", "int", 60, "sessioncontrol.session_timeout",
+      options=[["auto", "Automatic (AirPlay 2)"], ["airplay2", "AirPlay 2 only"], ["classic", "Classic (AirPlay 1)"]],
+      help="Classic is needed for Apple Music on Windows, for example."),
+    S("playback_mode", "airplay", "Channels", "enum", "stereo", "general.playback_mode",
+      options=[["stereo", "Stereo"], ["mono", "Mono"], ["reverse stereo", "Left/right swapped"],
+               ["both left", "Both left"], ["both right", "Both right"]]),
+    S("allow_session_interruption", "airplay", "Allow another device to take over", "yn", False,
+      "sessioncontrol.allow_session_interruption", help="Classic AirPlay only; AirPlay 2 always allows this."),
+    S("session_timeout", "airplay", "Release session after", "int", 60, "sessioncontrol.session_timeout",
       min=5, max=600, unit="s"),
 
-    S("volume_mode", "volume", "Volumeregeling", "enum", "software", None,
-      options=[["software", "Software"], ["hardware", "Hardware (in de DAC)"], ["fixed", "Vast op 100%"]],
-      help="Hardware gebruikt de regelaar van de DAC. Loudness werkt alleen met softwareregeling."),
-    S("mixer_control", "volume", "Hardwareregelaar", "str", "", None, max=64),
-    S("volume_control_profile", "volume", "Volumecurve", "enum", "standard", "general.volume_control_profile",
-      options=[["standard", "Standaard"], ["flat", "Lineair in dB"], ["dasl_tapered", "Gelijkmatig (dasl)"]]),
-    S("volume_range_db", "volume", "Volumebereik", "int", None, "general.volume_range_db", min=30, max=150, unit="dB",
-      help="Leeg: volledig bereik van de regelaar."),
-    S("volume_max_db", "volume", "Maximaal volume", "float", None, "general.volume_max_db", min=-96.0, max=24.0, step=0.5,
-      unit="dB", help="Begrenst het hardste niveau. Leeg: geen grens."),
-    S("volume_control_combined_hardware_priority", "volume", "Eerst hardware dempen", "yn", False,
+    S("volume_mode", "volume", "Volume control", "enum", "software", None,
+      options=[["software", "Software"], ["hardware", "Hardware (in the DAC)"], ["fixed", "Fixed at 100%"]],
+      help="Hardware uses the DAC's own control. Loudness only works with software control."),
+    S("mixer_control", "volume", "Hardware control", "str", "", None, max=64),
+    S("volume_control_profile", "volume", "Volume curve", "enum", "standard", "general.volume_control_profile",
+      options=[["standard", "Standard"], ["flat", "Linear in dB"], ["dasl_tapered", "Even (dasl)"]]),
+    S("volume_range_db", "volume", "Volume range", "int", None, "general.volume_range_db", min=30, max=150, unit="dB",
+      help="Empty: the control's full range."),
+    S("volume_max_db", "volume", "Maximum volume", "float", None, "general.volume_max_db", min=-96.0, max=24.0, step=0.5,
+      unit="dB", help="Caps the loudest level. Empty: no limit."),
+    S("volume_control_combined_hardware_priority", "volume", "Attenuate in hardware first", "yn", False,
       "general.volume_control_combined_hardware_priority"),
-    S("default_airplay_volume", "volume", "Beginvolume", "float", -24.0, "general.default_airplay_volume",
+    S("default_airplay_volume", "volume", "Initial volume", "float", -24.0, "general.default_airplay_volume",
       min=-30.0, max=0.0, step=0.5, unit="dB"),
 
-    S("convolution_enabled", "dsp", "Convolutiefilter", "yn", False, "dsp.convolution_enabled", live=True),
-    S("ir_files", "dsp", "Impulsresponsen", "irlist", [], None, live=True),
-    S("convolution_gain", "dsp", "Versterking na filter", "float", -4.0, "dsp.convolution_gain", min=-60.0, max=18.0,
-      step=0.5, unit="dB", live=True, help="Verlaag dit als je vervorming hoort."),
-    S("convolution_max_length_in_seconds", "dsp", "Maximale filterlengte", "float", 1.0,
+    S("convolution_enabled", "dsp", "Convolution filter", "yn", False, "dsp.convolution_enabled", live=True),
+    S("ir_files", "dsp", "Impulse responses", "irlist", [], None, live=True),
+    S("convolution_gain", "dsp", "Gain after filter", "float", -4.0, "dsp.convolution_gain", min=-60.0, max=18.0,
+      step=0.5, unit="dB", live=True, help="Lower this if you hear distortion."),
+    S("convolution_max_length_in_seconds", "dsp", "Maximum filter length", "float", 1.0,
       "dsp.convolution_max_length_in_seconds", min=0.05, max=10.0, step=0.05, unit="s", live=True),
-    S("convolution_thread_pool_size", "dsp", "Rekenthreads", "int", 2, "dsp.convolution_thread_pool_size", min=1, max=4),
+    S("convolution_thread_pool_size", "dsp", "Processing threads", "int", 2, "dsp.convolution_thread_pool_size", min=1, max=4),
     S("loudness_enabled", "dsp", "Loudness", "yn", False, "dsp.loudness_enabled", live=True),
-    S("loudness_reference_volume_db", "dsp", "Referentieniveau", "float", -16.0, "dsp.loudness_reference_volume_db",
+    S("loudness_reference_volume_db", "dsp", "Reference level", "float", -16.0, "dsp.loudness_reference_volume_db",
       min=-60.0, max=0.0, step=0.5, unit="dB", live=True,
-      help="Onder dit volume worden lage tonen geleidelijk versterkt."),
+      help="Below this volume, bass is gradually boosted."),
 
-    S("output_device", "output", "Uitgang", "str", "auto", None, max=128),
-    S("output_rate", "output", "Samplerate", "enum", "auto", "alsa.output_rate", numeric=True,
-      options=[["auto", "Automatisch"]] + [[str(r), f"{r/1000:g} kHz".replace(".", ",")] for r in (44100, 48000, 88200, 96000, 176400, 192000)]),
-    S("output_format", "output", "Bitdiepte", "enum", "auto", "alsa.output_format",
-      options=[["auto", "Automatisch"], ["S16_LE", "16 bit"], ["S24_LE", "24 bit"], ["S24_3LE", "24 bit (3 bytes)"], ["S32_LE", "32 bit"]]),
-    S("output_channels", "output", "Aantal kanalen", "enum", "2", "alsa.output_channels", numeric=True,
-      options=[["auto", "Automatisch"], ["2", "2 (stereo)"], ["6", "6 (5.1)"], ["8", "8 (7.1)"]]),
-    S("disable_standby_mode", "output", "DAC wakker houden", "enum", "never", "alsa.disable_standby_mode",
-      options=[["never", "Nooit"], ["auto", "Tijdens een sessie"], ["always", "Altijd"]],
-      help="Voorkomt plopgeluiden bij DACs die in slaapstand gaan."),
-    S("use_hardware_mute_if_available", "output", "Dempen in hardware", "yn", False, "alsa.use_hardware_mute_if_available"),
+    S("output_device", "output", "Output", "str", "auto", None, max=128),
+    S("output_rate", "output", "Sample rate", "enum", "auto", "alsa.output_rate", numeric=True,
+      options=[["auto", "Automatic"]] + [[str(r), f"{r/1000:g} kHz"] for r in (44100, 48000, 88200, 96000, 176400, 192000)]),
+    S("output_format", "output", "Bit depth", "enum", "auto", "alsa.output_format",
+      options=[["auto", "Automatic"], ["S16_LE", "16 bit"], ["S24_LE", "24 bit"], ["S24_3LE", "24 bit (3 bytes)"], ["S32_LE", "32 bit"]]),
+    S("output_channels", "output", "Number of channels", "enum", "2", "alsa.output_channels", numeric=True,
+      options=[["auto", "Automatic"], ["2", "2 (stereo)"], ["6", "6 (5.1)"], ["8", "8 (7.1)"]]),
+    S("disable_standby_mode", "output", "Keep DAC awake", "enum", "never", "alsa.disable_standby_mode",
+      options=[["never", "Never"], ["auto", "During a session"], ["always", "Always"]],
+      help="Prevents pops with DACs that go to sleep."),
+    S("use_hardware_mute_if_available", "output", "Mute in hardware", "yn", False, "alsa.use_hardware_mute_if_available"),
 
-    S("interpolation", "sync", "Interpolatie", "enum", "auto", "general.interpolation",
-      options=[["auto", "Automatisch"], ["soxr", "soxr (beste kwaliteit)"], ["vernier", "vernier (zuinig)"], ["basic", "basic"]]),
-    S("audio_backend_latency_offset_in_seconds", "sync", "Vertragingscorrectie", "float", 0.0,
+    S("interpolation", "sync", "Interpolation", "enum", "auto", "general.interpolation",
+      options=[["auto", "Automatic"], ["soxr", "soxr (best quality)"], ["vernier", "vernier (light on CPU)"], ["basic", "basic"]]),
+    S("audio_backend_latency_offset_in_seconds", "sync", "Latency offset", "float", 0.0,
       "general.audio_backend_latency_offset_in_seconds", min=-1.0, max=1.0, step=0.005, unit="s",
-      help="Negatief: geluid eerder afspelen, bijvoorbeeld bij een trage versterker."),
-    S("drift_tolerance_in_seconds", "sync", "Toegestane afwijking", "float", 0.002, "general.drift_tolerance_in_seconds",
+      help="Negative: play sound earlier, for example with a slow amplifier."),
+    S("drift_tolerance_in_seconds", "sync", "Drift tolerance", "float", 0.002, "general.drift_tolerance_in_seconds",
       min=0.0, max=0.1, step=0.001, unit="s"),
-    S("resync_threshold_in_seconds", "sync", "Hersynchroniseren boven", "float", 0.05, "general.resync_threshold_in_seconds",
+    S("resync_threshold_in_seconds", "sync", "Resync above", "float", 0.05, "general.resync_threshold_in_seconds",
       min=0.0, max=1.0, step=0.01, unit="s"),
-    S("audio_backend_buffer_desired_length_in_seconds", "sync", "Uitvoerbuffer", "float", 0.2,
+    S("audio_backend_buffer_desired_length_in_seconds", "sync", "Output buffer", "float", 0.2,
       "general.audio_backend_buffer_desired_length_in_seconds", min=0.05, max=1.0, step=0.05, unit="s"),
-    S("audio_decoded_buffer_desired_length_in_seconds", "sync", "Decodeerbuffer", "float", 1.0,
+    S("audio_decoded_buffer_desired_length_in_seconds", "sync", "Decode buffer", "float", 1.0,
       "general.audio_decoded_buffer_desired_length_in_seconds", min=0.2, max=10.0, step=0.1, unit="s"),
-    S("lossless_mode", "sync", "Lossless toestaan", "onoff", True, "general.lossless_mode"),
-    S("airplay_2_44100_only_mode", "sync", "Alleen 44,1 kHz (AirPlay 2)", "onoff", False, "general.airplay_2_44100_only_mode"),
-    S("use_mmap_if_available", "sync", "MMAP-uitvoer", "yn", False, "alsa.use_mmap_if_available"),
-    S("period_size", "sync", "ALSA-periode", "int", None, "alsa.period_size", min=32, max=65536),
-    S("buffer_size", "sync", "ALSA-buffer", "int", None, "alsa.buffer_size", min=128, max=1048576),
-    S("log_verbosity", "sync", "Logniveau", "int", 0, "diagnostics.log_verbosity", min=0, max=3),
-    S("statistics", "sync", "Statistieken in log", "yn", False, "diagnostics.statistics"),
+    S("lossless_mode", "sync", "Allow lossless", "onoff", True, "general.lossless_mode"),
+    S("airplay_2_44100_only_mode", "sync", "44.1 kHz only (AirPlay 2)", "onoff", False, "general.airplay_2_44100_only_mode"),
+    S("use_mmap_if_available", "sync", "MMAP output", "yn", False, "alsa.use_mmap_if_available"),
+    S("period_size", "sync", "ALSA period", "int", None, "alsa.period_size", min=32, max=65536),
+    S("buffer_size", "sync", "ALSA buffer", "int", None, "alsa.buffer_size", min=128, max=1048576),
+    S("log_verbosity", "sync", "Log level", "int", 0, "diagnostics.log_verbosity", min=0, max=3),
+    S("statistics", "sync", "Statistics in log", "yn", False, "diagnostics.statistics"),
 
-    S("kiosk_enabled", "display", "Lokaal scherm gebruiken", "yn", True, scope="kiosk"),
-    S("kiosk_output", "display", "Beeldscherm", "str", "auto", scope="kiosk", max=32),
-    S("kiosk_rotation", "display", "Rotatie", "enum", "normal", scope="kiosk",
+    S("kiosk_enabled", "display", "Use local screen", "yn", True, scope="kiosk"),
+    S("kiosk_output", "display", "Display", "str", "auto", scope="kiosk", max=32),
+    S("kiosk_rotation", "display", "Rotation", "enum", "normal", scope="kiosk",
       options=[["normal", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]]),
-    S("kiosk_scale", "display", "Schaal", "int", 150, scope="kiosk", min=75, max=300, step=5, unit="%"),
-    S("kiosk_blank_minutes", "display", "Scherm uit na", "int", 10, scope="ui", min=0, max=240, unit="min",
-      help="Bij geen aanraking én geen muziek. 0 = nooit."),
-    S("kiosk_brightness", "display", "Helderheid", "int", 80, scope="ui", min=5, max=100, unit="%"),
+    S("kiosk_scale", "display", "Scale", "int", 150, scope="kiosk", min=75, max=300, step=5, unit="%"),
+    S("kiosk_blank_minutes", "display", "Turn screen off after", "int", 10, scope="ui", min=0, max=240, unit="min",
+      help="When there is no touch and no music. 0 = never."),
+    S("kiosk_brightness", "display", "Brightness", "int", 80, scope="ui", min=5, max=100, unit="%"),
 ]
 BY_KEY = {s["key"]: s for s in SCHEMA}
 
@@ -112,49 +112,49 @@ BY_KEY = {s["key"]: s for s in SCHEMA}
 def validate(key, value):
     s = BY_KEY.get(key)
     if not s:
-        raise Invalid(f"Onbekende instelling: {key}")
+        raise Invalid(f"Unknown setting: {key}")
     k, label = s["kind"], s["label"]
     if value is None or (value == "" and k in ("int", "float")):
         if s["default"] is None:
             return None
-        raise Invalid(f"{label}: waarde ontbreekt")
+        raise Invalid(f"{label}: value is missing")
     if k in ("yn", "onoff"):
         if not isinstance(value, bool):
-            raise Invalid(f"{label}: verwacht aan of uit")
+            raise Invalid(f"{label}: expected on or off")
         return value
     if k in ("int", "float"):
         if isinstance(value, bool):
-            raise Invalid(f"{label}: geen getal")
+            raise Invalid(f"{label}: not a number")
         try:
             f = float(value)
         except (TypeError, ValueError):
-            raise Invalid(f"{label}: geen getal")
-        if not s["min"] <= f <= s["max"]:  # vangt ook NaN
-            raise Invalid(f"{label}: moet tussen {s['min']} en {s['max']} liggen")
+            raise Invalid(f"{label}: not a number")
+        if not s["min"] <= f <= s["max"]:  # also catches NaN
+            raise Invalid(f"{label}: must be between {s['min']} and {s['max']}")
         return int(f) if k == "int" else f
     if k == "enum":
         if value not in [o[0] for o in s["options"]]:
-            raise Invalid(f"{label}: ongeldige keuze")
+            raise Invalid(f"{label}: invalid choice")
         return value
     if k == "irlist":
         if not isinstance(value, list) or len(value) > 16:
-            raise Invalid(f"{label}: ongeldige lijst")
+            raise Invalid(f"{label}: invalid list")
         for n in value:
             ir_path(n)
         return list(dict.fromkeys(value))
     if not isinstance(value, str) or len(value) > s["max"] or re.search(r"[\x00-\x1f\x7f]", value):
-        raise Invalid(f"{label}: ongeldige tekst (maximaal {s['max']} tekens)")
+        raise Invalid(f"{label}: invalid text (at most {s['max']} characters)")
     if key == "name" and not value.strip():
-        raise Invalid("Naam in AirPlay mag niet leeg zijn")
+        raise Invalid("AirPlay name cannot be empty")
     if key == "output_device" and not re.fullmatch(r"auto|[A-Za-z0-9_:=,.-]+", value):
-        raise Invalid("Ongeldig audioapparaat")
+        raise Invalid("Invalid audio device")
     if key == "kiosk_output" and not re.fullmatch(r"auto|[A-Za-z0-9-]+", value):
-        raise Invalid("Ongeldig beeldscherm")
+        raise Invalid("Invalid display")
     return value
 
 
 def load():
-    """Opgeslagen waarden over de standaarden heen; kapotte waarden vallen terug op standaard."""
+    """Saved values on top of the defaults; broken values fall back to the default."""
     out = {s["key"]: s["default"] for s in SCHEMA}
     try:
         with open(SETTINGS) as f:
@@ -185,7 +185,7 @@ def write_atomic(path, text, mode=0o644):
 
 
 def save(values):
-    """Schrijft alleen afwijkingen van de standaard, en alleen als er echt iets wijzigt."""
+    """Writes only values that differ from the default, and only when something really changed."""
     text = json.dumps({k: v for k, v in values.items() if v != BY_KEY[k]["default"]}, indent=1, ensure_ascii=False)
     try:
         with open(SETTINGS) as f:
@@ -197,13 +197,13 @@ def save(values):
     return True
 
 
-# ---- Impulsresponsen --------------------------------------------------------
+# ---- Impulse responses ------------------------------------------------------
 IR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(wav|flac|aiff?|w64)", re.I)
 
 
 def ir_path(name):
     if not isinstance(name, str) or not IR_NAME.fullmatch(name):
-        raise Invalid("Ongeldige bestandsnaam voor impulsrespons")
+        raise Invalid("Invalid file name for an impulse response")
     return f"{IR_DIR}/{name}"
 
 
@@ -213,7 +213,7 @@ class _SFInfo(ctypes.Structure):
 
 
 def sound_info(path):
-    """Leest het bestand met libsndfile, dezelfde bibliotheek die shairport-sync gebruikt."""
+    """Reads the file with libsndfile, the same library shairport-sync uses."""
     lib = ctypes.CDLL("libsndfile.so.1")
     lib.sf_open.restype = ctypes.c_void_p
     lib.sf_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(_SFInfo)]
@@ -236,7 +236,7 @@ def ir_list():
     return out
 
 
-# ---- Audioapparaten ---------------------------------------------------------
+# ---- Audio devices ----------------------------------------------------------
 def _read(p):
     try:
         with open(p) as f:
@@ -271,7 +271,7 @@ def devices(root="/proc/asound"):
             out.append({
                 "id": f"default:CARD={cid}" if kind == "hdmi" else f"hw:CARD={cid},DEV={dev}",
                 "card": cid, "kind": kind,
-                "name": {"hdmi": "HDMI " + (cid[-1] if cid[-1].isdigit() else ""), "jack": "Hoofdtelefoonuitgang"}
+                "name": {"hdmi": "HDMI " + (cid[-1] if cid[-1].isdigit() else ""), "jack": "Headphone jack"}
                         .get(kind, name).strip() + (f" ({dev})" if len(pcms) > 1 else ""),
                 "busy": "closed" not in (_read(f"{d}/{p}/sub0/status") or "closed"),
             })
@@ -282,7 +282,7 @@ PREFERENCE = ["i2s", "usb", "jack", "hdmi", "virtual"]
 
 
 def resolve_device(setting, devs):
-    """Kiest het apparaat: het ingestelde, of bij 'auto' HAT > USB > jack > HDMI."""
+    """Picks the device: the configured one, or for 'auto' HAT > USB > jack > HDMI."""
     if setting != "auto":
         return next((d for d in devs if d["id"] == setting), None)
     return min(devs, key=lambda d: PREFERENCE.index(d["kind"]), default=None)
@@ -290,7 +290,7 @@ def resolve_device(setting, devs):
 
 # ---- Generator --------------------------------------------------------------
 def _quote(s):
-    # "${" start variabelesubstitutie in shairport-sync, "$${" is de letterlijke vorm.
+    # "${" starts variable substitution in shairport-sync, "$${" is the literal form.
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("${", "$${") + '"'
 
 
@@ -329,7 +329,7 @@ def generate(v, device):
     conf["metadata"] = {"enabled": '"yes"', "include_cover_art": '"yes"',
                         "cover_art_cache_directory": '"/run/shairport-sync/art"',
                         "pipe_name": '"/run/shairport-sync/metadata"'}
-    out = ["// Automatisch gemaakt door AirSleeve. Wijzigingen hier gaan verloren."]
+    out = ["// Generated by AirSleeve. Changes made here will be lost."]
     for sec, items in conf.items():
         out += [f"{sec} =", "{"] + [f"  {k} = {t};" for k, t in items.items()] + ["};"]
     return "\n".join(out) + "\n"
@@ -340,58 +340,58 @@ def ir_setting(v):
 
 
 def khz(r):
-    return f"{r/1000:g} kHz".replace(".", ",")
+    return f"{r/1000:g} kHz"
 
 
 def check(v, irs):
-    """Harde conflicten (Invalid) en waarschuwingen over combinaties van instellingen."""
+    """Hard conflicts (Invalid) and warnings about combinations of settings."""
     names = {i["name"] for i in irs}
     if v["convolution_enabled"]:
         if not v["ir_files"]:
-            raise Invalid("Kies eerst een impulsrespons voordat je het convolutiefilter aanzet.")
+            raise Invalid("Choose an impulse response before turning on the convolution filter.")
         missing = [n for n in v["ir_files"] if n not in names]
         if missing:
-            raise Invalid("Impulsrespons ontbreekt: " + ", ".join(missing))
+            raise Invalid("Missing impulse response: " + ", ".join(missing))
     if v["loudness_enabled"] and v["volume_mode"] == "hardware":
-        raise Invalid("Loudness werkt alleen met softwarevolume. Zet de volumeregeling eerst op Software.")
+        raise Invalid("Loudness only works with software volume. Set the volume control to Software first.")
     if v["volume_mode"] == "hardware" and not re.fullmatch(r".+,\d+", v["mixer_control"]):
-        raise Invalid("Kies een hardwareregelaar van de DAC, of gebruik softwarevolume.")
+        raise Invalid("Choose one of the DAC's hardware controls, or use software volume.")
     warn = []
     if v["loudness_enabled"] and v["volume_mode"] == "fixed":
-        warn.append({"text": "Loudness heeft geen effect zolang het volume vast op 100% staat."})
+        warn.append({"text": "Loudness has no effect while the volume is fixed at 100%."})
     if v["convolution_enabled"]:
         ch = None if v["output_channels"] == "auto" else int(v["output_channels"])
         have = {i["rate"] for i in irs if i["name"] in v["ir_files"] and i["channels"] in (1, ch or 2)}
         want = {44100, 48000} if v["output_rate"] == "auto" else {int(v["output_rate"])}
         if want - have:
-            rates = " en ".join(khz(r) for r in sorted(want - have))
-            w = {"text": f"Er is geen passende impulsrespons voor {rates}. Op die samplerate werkt het filter niet."}
+            rates = " or ".join(khz(r) for r in sorted(want - have))
+            w = {"text": f"There is no matching impulse response for {rates}. The filter does nothing at that sample rate."}
             usable = sorted(r for r in have if str(r) in [o[0] for o in BY_KEY["output_rate"]["options"]])
             if usable:
                 w["fix"] = {"output_rate": str(usable[-1])}
-                w["fix_label"] = "Uitgang vastzetten op " + khz(usable[-1])
+                w["fix_label"] = "Fix output at " + khz(usable[-1])
             warn.append(w)
     return warn
 
 
-# ---- HATs en opstartconfiguratie --------------------------------------------
+# ---- HATs and boot configuration --------------------------------------------
 def hats():
     with open(f"{LIB}/hats.json") as f:
         return json.load(f)
 
 
 def boot_text(hat_id, params, onboard):
-    """Inhoud van airsleeve.txt, dat via 'include' in config.txt wordt geladen."""
-    out = ["# Beheerd door AirSleeve (Instellingen > Uitgang).", "dtoverlay="]
+    """Contents of airsleeve.txt, which config.txt loads through 'include'."""
+    out = ["# Managed by AirSleeve (Output tab).", "dtoverlay="]
     if not onboard:
         out.append("dtparam=audio=off")
     if hat_id != "auto":
         hat = next((h for h in hats() if h["id"] == hat_id), None)
         if not hat:
-            raise Invalid("Onbekende HAT")
+            raise Invalid("Unknown HAT")
         bad = set(params) - set(hat.get("params", []))
         if bad:
-            raise Invalid("Onbekende HAT-optie")
+            raise Invalid("Unknown HAT option")
         out += [f"# hat={hat_id}", "force_eeprom_read=0", ",".join([f"dtoverlay={hat['overlay']}", *params])]
     return "\n".join(out) + "\n"
 

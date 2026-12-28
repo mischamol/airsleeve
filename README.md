@@ -1,51 +1,47 @@
 # AirSleeve
 
-*A minimal AirPlay 2 player image for Raspberry Pi 4 and 5, with web GUI and touchscreen support. The interface and this guide are in Dutch.*
+A minimal image that turns a Raspberry Pi 4 or 5 into an AirPlay 2 player. It combines [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9 with a web GUI, HAT support and a touchscreen display, and is based on Raspberry Pi OS Lite (Debian 13, 64-bit).
 
-Minimaal image voor Raspberry Pi 4 en 5: een AirPlay 2-speler (shairport-sync 5.9) met web-GUI, HAT-ondersteuning en weergave op een lokaal touchscreen. Gebaseerd op Raspberry Pi OS Lite (Debian 13, 64-bit).
+> **Test release.** AirSleeve has only been tested in a virtual machine. A real Raspberry Pi, HATs, Touch Display 2, wifi and AirPlay 2 from an Apple device are still untested.
 
-> **Testversie.** Versie 0.1 is alleen in een virtuele machine getest, nog niet op een echte Raspberry Pi met HAT, Touch Display 2, wifi of AirPlay 2 vanaf een Apple-apparaat.
+## Installing
 
-## Installeren
+You need Raspberry Pi Imager 2.x and an SD card of at least 8 GB.
 
-Je hebt Raspberry Pi Imager 2.x en een SD-kaart van minimaal 8 GB nodig.
+1. Download `airsleeve.rpi-imager-manifest` from the [releases page](https://github.com/mischamol/airsleeve/releases) and double-click it. Imager opens with "AirSleeve" in the list and downloads the image itself.
+2. Choose your Pi and SD card, and fill in your **wifi, country, user and SSH** settings. Without this step, only a network cable works and you cannot log in.
+3. Start the Pi. After a minute or two, the GUI is at `http://airsleeve.local`, or at the hostname you chose in Imager.
 
-1. Download `airsleeve.rpi-imager-manifest` bij de [releases](https://github.com/mischamol/airsleeve/releases) en dubbelklik erop. Imager opent met "AirSleeve" in de lijst en haalt het image zelf op.
-2. Kies je Pi en SD-kaart en vul bij de aanpassingen je **wifi, landcode, gebruiker en SSH** in. Zonder deze stap werkt alleen een netwerkkabel en kun je niet inloggen.
-3. Start de Pi. Na één à twee minuten staat de GUI op `http://airsleeve.local`, of op de hostnaam die je in Imager koos.
+Do not open the image through "Use custom": Imager then offers no settings.
 
-Open het image niet via "Use custom": Imager biedt dan geen aanpassingen aan. Voor een zelfgebouwd image maak je een lokaal manifest:
+## Setting up a HAT
 
-```bash
-python3 build/make-manifest.py image/airsleeve-0.1.img.xz
-```
+Open the **Output** tab. HATs with an EEPROM are detected automatically. If yours is not, choose its type from the list, save and restart. Check left and right with the test tones, and start with a low amplifier volume.
 
-## HAT instellen
+For DACs with their own volume control (such as the PCM51xx), you can set the volume control to **Hardware**. Loudness only works with **Software**. This is a limitation of shairport-sync, and the GUI prevents the combination.
 
-Ga naar **Uitgang**. HATs met een EEPROM worden vanzelf herkend. Staat je HAT er niet bij, kies dan het type in de lijst, sla op en herstart. Controleer links en rechts met de testtonen; begin met een laag versterkervolume.
+## Convolution
 
-Voor DACs met een eigen volumeregelaar (PCM51xx en dergelijke) kun je bij Volume kiezen voor **Hardware**. Loudness werkt alleen met **Software**; dat is een beperking van shairport-sync en de GUI bewaakt het.
+Upload an impulse response (WAV, FLAC or AIFF) in the **Sound** tab. Its sample rate must match that of the output. AirPlay uses 44.1 and 48 kHz, so upload a file for each, or fix the output at one sample rate.
 
-## Convolutie
+## SD card writes
 
-Upload bij **Klank** een impulsrespons (WAV, FLAC of AIFF). De samplerate moet gelijk zijn aan die van de uitgang. AirPlay gebruikt 44,1 en 48 kHz: upload voor elk een bestand, of zet de uitgang vast op één samplerate.
+- Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
+- `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
+- Automatic apt jobs are off, so **you install security updates yourself** over SSH: `sudo apt update && sudo apt upgrade`. To update shairport-sync, build a new image.
+- Settings are only written when you change something.
 
-## Schrijfacties
+The system is writable, so shut it down from the GUI rather than pulling the plug.
 
-- Logs staan in RAM (log2ram) en gaan één keer per dag en bij afsluiten naar de kaart.
-- `/tmp`, `/var/tmp`, albumhoezen, de browser en de gemaakte shairport-configuratie staan in RAM; swap is zram.
-- Automatische apt-taken staan uit. **Beveiligingsupdates installeer je dus zelf**, via SSH: `sudo apt update && sudo apt upgrade`. shairport-sync vernieuw je door een nieuw image te bouwen.
-- Instellingen worden alleen geschreven als je iets wijzigt.
+## Security
 
-Het systeem is beschrijfbaar: schakel het liever uit via de GUI dan de stekker eruit te trekken.
+The GUI has no password. Anyone on your network can control the player, change settings and shut it down. Never expose port 80 to the internet.
 
-## Beveiliging
+Requests from other websites are refused, and the web server runs without root privileges. The shairport-sync options that run your own programs are deliberately left out of the GUI.
 
-De GUI heeft geen wachtwoord: iedereen op je netwerk kan de speler bedienen, instellingen wijzigen en hem uitschakelen. Zet poort 80 nooit open naar internet. Verzoeken vanaf andere websites worden geweigerd, de webserver draait zonder rootrechten, en de opties van shairport-sync om eigen programma's te starten zitten bewust niet in de GUI.
+## Building it yourself
 
-## Zelf bouwen
-
-Op een Apple Silicon-Mac met QEMU (`brew install qemu`). Versies staan in `build/versions.env`.
+This works on an Apple Silicon Mac with QEMU (`brew install qemu`). Versions are set in `build/versions.env`.
 
 ```bash
 build/vm.sh start
@@ -56,23 +52,29 @@ build/vm.sh pull out/airsleeve-0.1.img.xz image/
 build/vm.sh stop
 ```
 
-Wijzig je `SHAIRPORT_TAG`, verwijder dan eerst `out/airplay-bins.tar` in de VM.
+Then create a local Imager manifest:
 
-## Opbouw
+```bash
+python3 build/make-manifest.py image/airsleeve-0.1.img.xz
+```
 
-| Pad | Inhoud |
+If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
+
+## Layout
+
+| Path | Contents |
 | --- | --- |
-| `rootfs/usr/lib/airsleeve/common.py` | Instellingenschema, controles en generator van de shairport-configuratie |
-| `rootfs/usr/lib/airsleeve/server.py` | Web-API en D-Bus-koppeling met shairport-sync |
-| `rootfs/usr/lib/airsleeve/helper` | Het enige rootonderdeel, met vaste opdrachten |
-| `rootfs/usr/lib/airsleeve/kiosk` | Lokaal scherm (labwc en Chromium) |
-| `rootfs/usr/lib/airsleeve/hats.json` | HAT-lijst |
+| `rootfs/usr/lib/airsleeve/common.py` | Settings schema, checks and shairport-sync configuration generator |
+| `rootfs/usr/lib/airsleeve/server.py` | Web API and D-Bus link to shairport-sync |
+| `rootfs/usr/lib/airsleeve/helper` | The only part of the GUI that runs as root, with a fixed set of commands |
+| `rootfs/usr/lib/airsleeve/kiosk` | Local screen (labwc and Chromium) |
+| `rootfs/usr/lib/airsleeve/hats.json` | HAT list |
 | `rootfs/usr/lib/airsleeve/web/` | Interface |
-| `build/` | Bouw- en testscripts |
-| `tests/` | Tests van de instellingenlogica en mixerherkenning |
+| `build/` | Build and test scripts |
+| `tests/` | Tests for the settings logic and mixer detection |
 
-## Gebruikte software
+## Software used
 
-Onder meer [shairport-sync](https://github.com/mikebrady/shairport-sync) en [nqptp](https://github.com/mikebrady/nqptp) van Mike Brady, [log2ram](https://github.com/azlux/log2ram) van azlux, Raspberry Pi OS, labwc en Chromium, elk onder de eigen licentie. De HAT-lijst is mede gebaseerd op die van [moOde](https://github.com/moode-player/moode).
+AirSleeve includes [shairport-sync](https://github.com/mikebrady/shairport-sync) and [nqptp](https://github.com/mikebrady/nqptp) by Mike Brady, [log2ram](https://github.com/azlux/log2ram) by azlux, Raspberry Pi OS, labwc and Chromium, each under its own license. The HAT list is partly based on the one from [moOde](https://github.com/moode-player/moode).
 
-AirPlay is een merk van Apple Inc. Dit project heeft geen band met Apple.
+AirPlay is a trademark of Apple Inc. This project is not affiliated with Apple.

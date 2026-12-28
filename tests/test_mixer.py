@@ -1,4 +1,4 @@
-"""Mixeruitvoer zoals een PCM5122-HAT (HiFiBerry DAC+, IQaudIO e.d.) die geeft. Vereist aiohttp en dbus-fast."""
+"""Mixer output as given by a PCM5122 HAT (HiFiBerry DAC+, IQaudIO and similar). Requires aiohttp and dbus-fast."""
 import os, sys, tempfile
 T = tempfile.mkdtemp(); os.environ.update(AIRSLEEVE_STATE=T, AIRSLEEVE_RUN=T)
 sys.dont_write_bytecode = True

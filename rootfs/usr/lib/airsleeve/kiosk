@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Toont de web-GUI schermvullend met labwc en Chromium. Alles van de browser staat in RAM."""
+"""Shows the web GUI full screen with labwc and Chromium. All browser data stays in RAM."""
 import glob, os, re, subprocess, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -9,7 +9,7 @@ RT = "/run/airsleeve-kiosk"
 
 
 def conf():
-    """settings.json is alleen leesbaar voor de GUI; die zet de kioskwaarden in /run."""
+    """Only the GUI can read settings.json; it puts the kiosk values in /run."""
     v = {s["key"]: s["default"] for s in c.SCHEMA if s["group"] == "display"}
     try:
         import json
@@ -28,7 +28,7 @@ def connected():
 
 def run():
     v = conf()
-    while not (outs := connected()):  # geen scherm: niets starten, wel wachten op aansluiten
+    while not (outs := connected()):  # no screen: start nothing, but wait for one to be connected
         time.sleep(10)
     want = v["kiosk_output"] if v["kiosk_output"] in outs else outs[0]
     os.makedirs(f"{RT}/labwc", exist_ok=True)
@@ -62,8 +62,8 @@ def session():
               "--disk-cache-size=20000000", f"--force-device-scale-factor={e['KIOSK_SCALE']}", "--no-first-run", "--no-default-browser-check",
               "--noerrdialogs", "--disable-infobars", "--disable-session-crashed-bubble", "--password-store=basic", "--disable-pinch",
               "--overscroll-history-navigation=0", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
-              "--disable-component-update", "--disable-background-networking", "--disable-sync", "--disable-breakpad", "--lang=nl",
-              "--app=http://localhost/?kiosk=1"])  # --app: gewone vensters zijn minimaal 500 punten breed
+              "--disable-component-update", "--disable-background-networking", "--disable-sync", "--disable-breakpad", "--lang=en-GB",
+              "--app=http://localhost/?kiosk=1"])  # --app: regular windows are at least 500 points wide
 
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
