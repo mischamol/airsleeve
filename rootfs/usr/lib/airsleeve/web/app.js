@@ -24,7 +24,11 @@ const ICONS = {
   output: ["M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 7h.01"],
   dsp: ["M6 4v7M6 15v5M12 4v2M12 10v10M18 4v9M18 17v3M4 13h4M10 8h4M16 15h4"],
   screen: ["M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 20.500h6"],
-  system: ["M12 3v8M7.500 6a8 8 0 1 0 9 0"],
+  power: ["M12 3v8M7.500 6a8 8 0 1 0 9 0"],
+  settings: ["M4 7h9M19 7h1M4 17h1M11 17h9M18.500 7a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM10.500 17a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z"],
+  network: ["M3 9.500a13 13 0 0 1 18 0M6.200 13a8.500 8.500 0 0 1 11.600 0M9.300 16.300a4 4 0 0 1 5.400 0M12 19.500h.01"],
+  update: ["M12 4v11M7.500 10.500 12 15l4.500-4.500M5 20h14"], status: ["M12 11v5.500M12 7.500h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"],
+  back: ["M14.500 5l-7 7 7 7"], go: ["M9.500 5l7 7-7 7"],
 };
 function icon(n) {
   const [d, f] = ICONS[n], s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS(s.namespaceURI, "path");
@@ -48,12 +52,12 @@ async function api(path, method = "GET", data) {
   return j;
 }
 const act = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
-function ask(title, text, yes, extra) {
+function ask(title, text, yes, extra, no = "Cancel") {
   return new Promise((res) => {
     const d = $("#dialog"); let ans = null;
     d.replaceChildren(h("form", { method: "dialog", onsubmit: () => (ans = extra ? extra.value : true) },
       h("h2", {}, title), text ? h("p", {}, text) : null, extra,
-      h("div", { class: "btns" }, h("button", { type: "button", onclick: () => d.close() }, "Cancel"), h("button", { class: "primary" }, yes))));
+      h("div", { class: "btns" }, h("button", { type: "button", onclick: () => d.close() }, no), h("button", { class: "primary" }, yes))));
     d.onclose = () => { oskHide(); $("#main").after(d); res(ans); };
     d.showModal();
   });
@@ -63,13 +67,13 @@ const size = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : b > 1e6 ? Math.roun
 const num = (v, unit) => String(v).replace("-", "−") + (unit ? (unit === "%" ? "%" : " " + unit) : "");
 
 // ---- State ----
-let P = { running: false }, recv = 0, conf = null, schema = null, tab = "player", ui = null, dragging = false, warned = false;
+let P = { running: false }, recv = 0, conf = null, schema = null, tab = "player", ui = null, dragging = false, version = null;
 
 function connect() {
   const es = new EventSource("/api/events");
   es.addEventListener("player", (e) => { P = JSON.parse(e.data); recv = performance.now(); if (tab === "player") drawPlayer(); });
-  es.addEventListener("settings", (e) => { conf = JSON.parse(e.data); if (tab !== "player" && !editing()) render(); });
-  es.addEventListener("devices", () => { if (tab === "output" && !editing()) render(); });
+  es.addEventListener("settings", (e) => { conf = JSON.parse(e.data); version ??= conf.version; mark(); if (tab !== "player" && !editing()) render(); });
+  es.addEventListener("devices", () => { if (tab === "settings/output" && !editing()) render(); });
   es.addEventListener("blank", (e) => { if (kiosk) $("#blank").hidden = !JSON.parse(e.data); });
   es.onerror = () => { if (P.running !== null) { P = { running: null }; if (tab === "player") drawPlayer(); } };
 }
@@ -82,7 +86,7 @@ function drawPlayer() {
     ui = null;
     const name = P.service_name || "AirSleeve";
     const [t, s] = P.running === null ? ["Connecting…", "Waiting for the player."]
-      : P.running === false ? ["AirPlay is not running", "Check under Output that an audio device is selected."]
+      : P.running === false ? ["AirPlay is not running", "Check under Settings > Output that an audio device is selected."]
       : [name, "Ready to play. Choose this player in the AirPlay menu on your iPhone, iPad or Mac."];
     main.replaceChildren(h("div", { class: "idle" }, icon("airplay"), h("h1", {}, t), h("p", {}, s)));
     accent(null);
@@ -156,16 +160,34 @@ function accent(img) {
 
 // ---- Settings: generic field from the schema ----
 const save = act(async (patch) => {
-  const restarts = Object.keys(patch).some((k) => { const s = schema.find((x) => x.key === k); return !s.live && !s.scope; });
-  if (restarts && P.status === "Playing" && !warned) {
-    if (!(await ask("Restart AirPlay?", "This change interrupts the music that is playing.", "Apply"))) return render();
-    warned = true;
-  }
-  try {
-    const r = await api("settings", "PATCH", patch);
-    conf = r; toast(r.restarted ? "Saved, AirPlay restarted" : "Saved");
-  } finally { render(); }
+  let r;
+  try { conf = r = await api("settings", "PATCH", patch); mark(); toast("Saved"); } finally { render(); }
+  await askRestart(r.needs);
 });
+
+// ---- Restarts: always a question, and a reminder on every page for as long as it is postponed ----
+const RESTART = {
+  reboot: { title: "Restart the Raspberry Pi now?", text: "Everything is saved, but some changes only take effect after a restart. The music stops, and it takes about a minute.", note: "Some changes take effect after the Raspberry Pi restarts.", busy: "Restarting…", path: "reboot" },
+  airplay: { title: "Restart AirPlay now?", text: "Everything is saved, but some changes only take effect after AirPlay restarts. The music that is playing stops.", note: "Some changes take effect after AirPlay restarts.", busy: "Restarting AirPlay…", done: "AirPlay restarted", path: "restart-airplay" },
+  screen: { title: "Restart the local screen now?", text: "Everything is saved, but some changes only take effect after the local screen restarts. The music keeps playing.", note: "Some changes take effect after the local screen restarts.", busy: "Restarting the local screen…", path: "restart-screen" },
+};
+// A restart of the Raspberry Pi covers the others.
+const pending = (p = Object.keys(RESTART).filter((k) => conf?.pending[k])) => (p.includes("reboot") ? ["reboot"] : p);
+async function askRestart(needs) {
+  for (const k of pending(needs)) {
+    const r = RESTART[k];
+    if ($("#dialog").open || !(await ask(r.title, r.text, "Restart now", null, "Later"))) continue;
+    await restart(r);
+  }
+}
+async function restart(r) {
+  toast(r.busy);
+  await api("system/" + r.path, "POST", {});
+  if (r.done) toast(r.done);
+}
+const reminders = () => pending().map((k) => h("div", { class: "warn" }, h("span", {}, RESTART[k].note), button("Restart…", () => askRestart([k]), "primary")));
+function mark() { document.querySelectorAll("nav button").forEach((b, i) => b.classList.toggle("todo", TABS[i][0] === "settings" && pending().length > 0)); }
+
 function field(s) {
   const v = conf.values[s.key], id = "f-" + s.key;
   const label = h("div", {}, h("label", { for: id }, s.label), s.help ? h("small", {}, s.help) : null);
@@ -206,7 +228,12 @@ const button = (t, fn, cls = "") => h("button", { class: cls, onclick: act(fn) }
 const KIND = { i2s: "HAT or I2S DAC", usb: "USB", hdmi: "HDMI", jack: "3.5 mm", virtual: "Virtual" };
 let hatDraft = null;
 const pages = {
-  async output() {
+  async settings() {
+    const v = await api("system");
+    return [h("section", { class: "card list" }, SUBS.map(([id, label, ic, text]) => h("button", { class: "pick", onclick: () => go(id) }, icon(ic),
+      h("span", {}, label, h("small", {}, id === "settings/network" ? `http://${v.hostname}.local` : id === "settings/status" ? v.image : text)), icon("go"))))];
+  },
+  async "settings/output"() {
     const a = await api("audio"), v = conf.values, cur = a.active;
     if (!hatDraft) hatDraft = { hat: a.boot.hat, params: [...a.boot.params], onboard: a.boot.onboard };
     const hat = a.hats.find((x) => x.id === hatDraft.hat);
@@ -217,7 +244,6 @@ const pages = {
     const hw = a.mixer.filter((m) => m.volume);
     const PN = { slave: "Pi as clock master (slave)", leds_off: "LEDs off", auto_mute: "Auto mute", mute_ext_ctl: "External mute control", auto_mute_amp: "Auto-mute amplifier", unmute_amp: "Amplifier always on", glb_mclk: "Global MCLK" };
     return [
-      a.reboot_needed ? h("div", { class: "warn" }, h("span", {}, "Restart the Raspberry Pi to activate the selected HAT."), button("Restart now", () => power("reboot"), "primary")) : null,
       ...warnings(),
       card("Audio output", h("div", { role: "radiogroup", "aria-label": "Audio output" },
         pick(v.output_device === "auto", () => save({ output_device: "auto", mixer_control: "", ...(v.volume_mode === "hardware" ? { volume_mode: "software" } : {}) }), "Automatic", cur ? "Now: " + cur.name : "No device found"),
@@ -230,7 +256,7 @@ const pages = {
         hat?.note ? h("p", { class: "note" }, hat.note) : null,
         (hat?.params || []).map((p) => sw(PN[p] || p, hatDraft.params.includes(p), (on) => { hatDraft.params = hat.params.filter((q) => (q === p ? on : hatDraft.params.includes(q))); render(); })),
         sw("Built-in headphone jack", hatDraft.onboard, (on) => { hatDraft.onboard = on; render(); }, "Pi 4 only. Turning it off can prevent conflicts with a HAT."),
-        dirty ? h("div", { class: "btns" }, button("Save", async () => { const r = await api("audio/hat", "POST", hatDraft); hatDraft = null; toast(r.reboot_needed ? "Saved, restart needed" : "Saved"); render(); }, "primary"), button("Cancel", () => { hatDraft = null; render(); })) : null),
+        dirty ? h("div", { class: "btns" }, button("Save", async () => { const r = await api("audio/hat", "POST", hatDraft); hatDraft = null; toast("Saved"); await render(); await askRestart(r.needs); }, "primary"), button("Cancel", () => { hatDraft = null; render(); })) : null),
       card("Volume", fields("volume", ["mixer_control", "volume_control_combined_hardware_priority", ...(hw.length || v.volume_mode === "hardware" ? [] : ["volume_mode"])]),
         !hw.length && v.volume_mode !== "hardware" ? h("p", { class: "note" }, "This device has no hardware control; volume is handled in software.") : null,
         v.volume_mode === "hardware" ? [h("div", { class: "row" }, h("label", { for: "mixer" }, "Hardware control"), h("select", { id: "mixer", onchange: (e) => { e.target.blur(); save({ mixer_control: e.target.value }); } }, hw.map((m) => h("option", { value: m.id, selected: m.id === v.mixer_control }, m.name)))), field(schema.find((s) => s.key === "volume_control_combined_hardware_priority"))] : null),
@@ -248,9 +274,9 @@ const pages = {
           on ? null : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })); }),
         kiosk ? h("p", { class: "note" }, "Add files from a computer or phone.") : h("div", { class: "btns" }, file, button("Add impulse response", () => file.click())),
         F("convolution_gain"), F("convolution_max_length_in_seconds"), F("convolution_thread_pool_size")),
-      card("Loudness", v.volume_mode === "hardware" ? h("p", { class: "note" }, "Loudness only works with software volume. You are using hardware volume; change that under Output.") : [F("loudness_enabled"), F("loudness_reference_volume_db")])];
+      card("Loudness", v.volume_mode === "hardware" ? h("p", { class: "note" }, "Loudness only works with software volume. You are using hardware volume; change that under Settings > Output.") : [F("loudness_enabled"), F("loudness_reference_volume_db")])];
   },
-  async screen() {
+  async "settings/screen"() {
     const s = await api("system"), F = (k) => field(schema.find((x) => x.key === k));
     const out = schema.find((x) => x.key === "kiosk_output");
     const names = [...new Set(["auto", ...s.displays, conf.values.kiosk_output])];
@@ -258,26 +284,46 @@ const pages = {
       field({ ...out, kind: "enum", options: names.map((n) => [n, n === "auto" ? "Automatic" : n]) }), F("kiosk_rotation"), F("kiosk_scale")),
       card("Power", s.backlight ? F("kiosk_brightness") : null, F("kiosk_blank_minutes"))];
   },
-  async system() {
-    const s = await api("system"), w = await api("wifi"), up = await api("update");
+  async "settings/airplay"() {
+    return [card("AirPlay", fields("airplay")), more("Sync and diagnostics", fields("sync"))];
+  },
+  async "settings/network"() {
+    const [s, w] = await Promise.all([api("system"), api("wifi")]);
+    return [card("Hostname", h("div", { class: "row" }, h("div", {}, h("label", { for: "host" }, "Hostname"), h("small", {}, `Available at http://${s.hostname}.local`)),
+      h("input", { type: "text", id: "host", value: s.hostname, maxLength: 32, autocapitalize: "none", onkeydown: (e) => e.key === "Enter" && e.target.blur(), onchange: act(async (e) => { const n = e.target.value.trim().toLowerCase(); const r = await api("system/hostname", "POST", { name: n }); toast(`Now available at http://${n}.local`); render(); await askRestart(r.needs); }) }))),
+    card("Wifi", w.present ? [w.networks.map((n) => pick(n.active, () => (n.active ? null : join(n)), n.ssid, n.active ? "Connected" : `${n.signal}% signal${n.secure ? "" : " · open"}`)),
+      h("div", { class: "btns" }, button("Scan for networks", async () => { toast("Scanning…"); await api("wifi?scan=1"); render(); }),
+        w.saved.map((c) => button(`Forget ${c.name}`, async () => { if (await ask("Forget network?", c.name, "Forget")) { await api("wifi/forget", "POST", { uuid: c.uuid }); render(); } })))] : h("p", { class: "note" }, "No wifi adapter found."))];
+  },
+  async "settings/updates"() {
+    const u = await api("update"), busy = working(u), found = u.steps.filter((s) => s.available).length;
+    const steps = u.steps.length ? u.steps : [["Raspberry Pi OS", "All system packages"], ["AirSleeve", "This interface and its settings"], ["shairport-sync", "The AirPlay receiver, built from source"]].map(([name, text]) => ({ name, text }));
+    upShown = JSON.stringify(u);
+    if (busy) sessionStorage.updating = "1";
+    return [card("Updates", h("ol", { class: "steps" }, steps.map((s) => h("li", { class: s.state || "" }, h("div", {}, s.name,
+        h("small", {}, s.state === "waiting" ? "Waiting." : s.text)), h("span", {}, { running: "Busy", available: "New", current: "Up to date", done: "Updated", failed: "Failed" }[s.state] || "")))),
+      h("div", { class: "btns" }, busy ? h("button", { disabled: true }, u.state === "checking" ? "Checking…" : "Updating…")
+        : found ? [button("Update now", () => update(u), "primary"), button("Check again", () => startUpdate("check"))] : button("Check for updates", () => startUpdate("check"), "primary"))),
+      h("p", { class: "note" }, "Updates run in this order. Building shairport-sync can take a long time. Music keeps playing, and nothing restarts until you choose to.")];
+  },
+  async "settings/status"() {
+    const s = await api("system");
     const rows = { Model: s.model, Address: s.ips.map((i) => i.ip).join(", ") || "No network", "Shairport Sync": s.airplay || "Not running", Image: s.image,
       Temperature: s.temp && num(s.temp.toFixed(0), "°C"), Memory: `${size(s.mem_free)} free of ${size(s.mem_total)}`, Storage: `${size(s.disk_free)} free of ${size(s.disk_total)}`,
       "Uptime": s.uptime > 86400 ? Math.floor(s.uptime / 86400) + " days" : s.uptime > 3600 ? Math.floor(s.uptime / 3600) + " h" : Math.floor(s.uptime / 60) + " min", "Written since boot": s.written !== null && size(s.written) };
     const log = h("pre", { hidden: true });
-    return [
-      card("Power", h("div", { class: "btns" }, button("Restart", () => power("reboot")), button("Shut down", () => power("poweroff"), "danger"), button("Restart AirPlay", async () => { await api("system/restart-airplay", "POST", {}); toast("AirPlay restarted"); }))),
-      card("AirPlay", fields("airplay")),
-      card("Network", h("div", { class: "row" }, h("div", {}, h("label", { for: "host" }, "Hostname"), h("small", {}, `Available at http://${s.hostname}.local`)),
-        h("input", { type: "text", id: "host", value: s.hostname, maxLength: 32, autocapitalize: "none", onkeydown: (e) => e.key === "Enter" && e.target.blur(), onchange: act(async (e) => { const n = e.target.value.trim().toLowerCase(); await api("system/hostname", "POST", { name: n }); toast(`Now available at http://${n}.local`); render(); }) })),
-        w.present ? [w.networks.map((n) => pick(n.active, () => (n.active ? null : join(n)), n.ssid, n.active ? "Connected" : `${n.signal}% signal${n.secure ? "" : " · open"}`)),
-          h("div", { class: "btns" }, button("Scan for networks", async () => { toast("Scanning…"); await api("wifi?scan=1"); render(); }),
-            w.saved.map((c) => button(`Forget ${c.name}`, async () => { if (await ask("Forget network?", c.name, "Forget")) { await api("wifi/forget", "POST", { uuid: c.uuid }); render(); } })))] : h("p", { class: "note" }, "No wifi adapter found.")),
-      card("Status", h("dl", {}, Object.entries(rows).filter(([, x]) => x).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)]))),
-      card("Updates", h("div", { class: "row" }, h("div", {}, "shairport-sync", h("small", {}, up.text || "Downloads, builds and installs the latest release.")),
-        button(up.state === "running" ? "Updating…" : "Update", updateShairport))),
-      more("Sync and diagnostics", fields("sync")),
-      more("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log),
-    ];
+    return [card("Status", h("dl", {}, Object.entries(rows).filter(([, x]) => x).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)]))),
+      card("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log)];
+  },
+  async power() {
+    const row = (title, text, label, fn, cls) => h("div", { class: "row sw" }, h("div", {}, title, h("small", {}, text)), button(label, fn, cls));
+    const sure = (title, text, path, busy, done) => async () => { if (await ask(title, text, path === "poweroff" ? "Shut down" : "Restart")) await restart({ path, busy, done }); };
+    return [card("Raspberry Pi",
+        row("Shut down", "Always do this before you unplug the power.", "Shut down", sure("Shut down the Raspberry Pi?", "After that, you can only turn it on with the power button or by reconnecting power.", "poweroff", "Shutting down…"), "danger"),
+        row("Restart", "Takes about a minute.", "Restart", sure("Restart the Raspberry Pi?", "The music stops. This takes about a minute.", "reboot", "Restarting…"))),
+      card("Restart one part",
+        row("AirPlay", "The music that is playing stops.", "Restart", sure("Restart AirPlay?", "The music that is playing stops.", "restart-airplay", "Restarting AirPlay…", "AirPlay restarted")),
+        conf.values.kiosk_enabled ? row("Local screen", "The music keeps playing.", "Restart", sure("Restart the local screen?", "The music keeps playing.", "restart-screen", "Restarting the local screen…")) : null)];
   },
 };
 const sw = (label, on, fn, sub) => h("div", { class: "row sw" }, h("label", {}, label, sub ? h("small", {}, sub) : null), h("input", { type: "checkbox", class: "switch", role: "switch", "aria-label": label, checked: on, onchange: (e) => fn(e.target.checked) }));
@@ -288,25 +334,27 @@ function mixerRow(cardId, m) {
     m.enum ? h("select", { "aria-label": m.name, onchange: (e) => { e.target.blur(); set("enum", e.target.value); } }, m.enum.map((o) => h("option", { value: o, selected: o === m.value }, o))) : null,
     "switch" in m ? h("input", { type: "checkbox", class: "switch", role: "switch", "aria-label": m.name, checked: m.switch, onchange: (e) => set("switch", e.target.checked) }) : null));
 }
-async function power(a) {
-  const off = a === "poweroff";
-  if (!(await ask(off ? "Shut down the Raspberry Pi?" : "Restart the Raspberry Pi?", off ? "After that, you can only turn it on with the power button or by reconnecting power." : "This takes about a minute.", off ? "Shut down" : "Restart"))) return;
-  await api("system/" + a, "POST", {}); toast(off ? "Shutting down…" : "Restarting…");
+const working = (u) => u.state === "checking" || u.state === "running";
+async function startUpdate(mode) { await api("update/" + mode, "POST", {}); sessionStorage.updating = "1"; await render(); }
+async function update(u) {
+  const list = u.steps.filter((s) => s.available).map((s) => s.name).join(", ");
+  if (await ask("Update now?", `${list}. This can take a long time. Do not turn off the Raspberry Pi. Music keeps playing, and nothing restarts until you choose to.`, "Update")) await startUpdate("install");
 }
-async function updateShairport() {
-  if ((await api("update")).state === "running") return toast("The update is still running");
-  toast("Checking for updates…");
-  const u = await api("update/check");
-  if (!u.newer) return toast(`You already have the latest version (${u.installed})`);
-  if (!(await ask(`Update to shairport-sync ${u.latest}?`, `You now have ${u.installed}. The new version is built on the Raspberry Pi, which can take a long time. Do not turn it off. Music keeps playing, but stops briefly at the end.`, "Update"))) return;
-  await api("system/update-shairport", "POST", {}); toast("Update started"); setTimeout(render, 1500);
-}
-// Follow a running update while the System page is open.
-let upText = "";
+// Follows a running update, and loads the new interface once AirSleeve itself has been updated.
+let upShown = "";
 setInterval(async () => {
-  if (tab !== "system" || document.hidden || editing()) return;
-  try { const u = await api("update"); if (u.text !== upText) { upText = u.text; render(); } } catch { /* the player is restarting */ }
-}, 4000);
+  if (document.hidden || editing()) return;
+  if (version && conf.version !== version) return location.reload();
+  if (tab !== "settings/updates" && !sessionStorage.updating) return;
+  try {
+    const u = await api("update");
+    if (tab === "settings/updates" && JSON.stringify(u) !== upShown) await render();
+    if (sessionStorage.updating && !working(u)) {
+      delete sessionStorage.updating;
+      if (u.steps.some((s) => s.state === "done")) await askRestart(u.needs);
+    }
+  } catch { /* the player is restarting */ }
+}, 2000);
 async function join(n) {
   let pw = "";
   if (n.secure) { pw = await ask(`Connect to ${n.ssid}`, "", "Connect", h("input", { type: "password", autocomplete: "off", "aria-label": "Wifi password", placeholder: "Password" })); if (pw === null) return; }
@@ -315,22 +363,27 @@ async function join(n) {
 }
 
 // ---- Navigation ----
-const TABS = [["player", "Player", "note"], ["output", "Output", "output"], ["dsp", "Sound", "dsp"], ["screen", "Screen", "screen"], ["system", "System", "system"]];
+const TABS = [["player", "Player", "note"], ["dsp", "Sound", "dsp"], ["settings", "Settings", "settings"], ["power", "Shutdown", "power"]];
+const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and volume"], ["settings/airplay", "AirPlay", "airplay", "Name, password and protocol"],
+  ["settings/screen", "Screen", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
+  ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""]];
 let seq = 0;
 const render = act(async () => {
-  document.querySelectorAll("nav button").forEach((b, i) => (TABS[i][0] === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  document.querySelectorAll("nav button").forEach((b, i) => (TABS[i][0] === tab.split("/")[0] ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   if (tab === "player") return drawPlayer();
   const n = ++seq, t = tab;
-  if (!schema) { const r = await api("settings"); schema = r.schema; conf = r; }
+  if (!schema) { const r = await api("settings"); schema = r.schema; conf = r; version ??= r.version; mark(); }
   const kids = await pages[t]();
   if (n !== seq || t !== tab) return;
   const m = $("#main"), y = m.dataset.tab === t ? m.scrollTop : 0;
   m.dataset.tab = t;
-  m.replaceChildren(h("div", { class: "page" }, h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...kids.flat().filter(Boolean)));
+  const sub = SUBS.find((x) => x[0] === t);
+  m.replaceChildren(h("div", { class: "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back to Settings", onclick: () => go("settings") }, icon("back")), h("h1", {}, sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat().filter(Boolean)));
   m.scrollTop = y;
 });
 function go(t) { tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
 $("#nav").append(...TABS.map(([id, label, ic]) => h("button", { onclick: () => go(id) }, icon(ic), label)));
+addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && [...TABS, ...SUBS].some((x) => x[0] === t)) go(t); });
 
 // ---- Local screen: keyboard, sleep, back to player ----
 let oskTarget, shift = false, sym = false;
@@ -375,5 +428,5 @@ if (kiosk) {
   }, 5000);
 }
 const start = location.hash.slice(1);
-if (TABS.some((t) => t[0] === start)) tab = start;
+if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = start;
 render(); connect();

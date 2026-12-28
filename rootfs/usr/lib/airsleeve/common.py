@@ -1,5 +1,5 @@
 """Shared core: settings schema, storage, audio devices and config generator."""
-import ctypes, json, os, re, tempfile
+import ctypes, hashlib, json, os, re, socket, tempfile
 
 STATE = os.environ.get("AIRSLEEVE_STATE", "/var/lib/airsleeve")
 RUN = os.environ.get("AIRSLEEVE_RUN", "/run/airsleeve")
@@ -197,6 +197,23 @@ def save(values):
     return True
 
 
+def restart_state(v):
+    """Fingerprint of everything shairport-sync only picks up when it restarts. genconf saves it at each start."""
+    keep = {s["key"]: v[s["key"]] for s in SCHEMA if not s.get("live") and not s.get("scope")}
+    h = hashlib.sha256(json.dumps([keep, socket.gethostname() if "%H" in v["name"] else ""], sort_keys=True).encode())
+    for f in ("common.py", "genconf"):
+        with open(f"{LIB}/{f}", "rb") as src:
+            h.update(src.read())
+    return h.hexdigest()
+
+
+def kiosk_state(v):
+    """What the local screen needs to know. Differs from kiosk.json when it has to restart."""
+    with open(f"{LIB}/kiosk", "rb") as f:
+        code = hashlib.sha256(f.read()).hexdigest()
+    return {**{s["key"]: v[s["key"]] for s in SCHEMA if s.get("scope") == "kiosk"}, "code": code}
+
+
 # ---- Impulse responses ------------------------------------------------------
 IR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(wav|flac|aiff?|w64)", re.I)
 
@@ -382,7 +399,7 @@ def hats():
 
 def boot_text(hat_id, params, onboard):
     """Contents of airsleeve.txt, which config.txt loads through 'include'."""
-    out = ["# Managed by AirSleeve (Output tab).", "dtoverlay="]
+    out = ["# Managed by AirSleeve (Settings > Output).", "dtoverlay="]
     if not onboard:
         out.append("dtparam=audio=off")
     if hat_id != "auto":

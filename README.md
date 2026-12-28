@@ -16,7 +16,7 @@ Do not open the image through "Use custom": Imager then offers no settings.
 
 ## Setting up a HAT
 
-Open the **Output** tab. HATs with an EEPROM are detected automatically. If yours is not, choose its type from the list, save and restart. Check left and right with the test tones, and start with a low amplifier volume.
+Open **Settings > Output**. HATs with an EEPROM are detected automatically. If yours is not, choose its type from the list, save and restart. Check left and right with the test tones, and start with a low amplifier volume.
 
 For DACs with their own volume control (such as the PCM51xx), you can set the volume control to **Hardware**. Loudness only works with **Software**. This is a limitation of shairport-sync, and the GUI prevents the combination.
 
@@ -26,22 +26,28 @@ Upload an impulse response (WAV, FLAC or AIFF) in the **Sound** tab. Its sample 
 
 ## Updating
 
-**shairport-sync:** press **Update** under **System > Updates**. AirSleeve looks up the latest release on GitHub, downloads the source of shairport-sync and nqptp, builds both on the Raspberry Pi and installs them. This needs an internet connection and 3 GB of free space, and can take a long time. Music keeps playing, but stops briefly at the end. If the new version does not start, the previous one is restored. Compilers and sources are removed afterwards.
+Go to **Settings > Updates** and press **Check for updates**, then **Update now**. AirSleeve updates in this order:
 
-**AirSleeve itself:** log in over SSH and run the commands below. Your settings are kept.
+1. **Raspberry Pi OS**: all system packages, as `apt update && apt upgrade` does.
+2. **AirSleeve**: the latest version from this repository. Your settings are kept.
+3. **shairport-sync**: the latest releases of shairport-sync and nqptp, built from source on the Raspberry Pi. This can take a long time and needs 3 GB of free space. Compilers and sources are removed afterwards.
+
+Music keeps playing during the update. Nothing restarts until you agree to it. If a new shairport-sync does not start, the previous one is restored. If one step fails, the others still run.
+
+Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.1.1.tar.gz | tar xz
-sudo airsleeve-0.1.1/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.1.2.tar.gz | tar xz
+sudo airsleeve-0.1.2/install.sh
 ```
 
 ## SD card writes
 
 - Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
-- Automatic apt jobs are off, so **you install security updates yourself** over SSH: `sudo apt update && sudo apt upgrade`.
+- Automatic apt jobs are off, so **you install security updates yourself** under **Settings > Updates**.
 - Settings are only written when you change something.
-- Updating shairport-sync is the exception: the build temporarily writes about 1 GB to the card.
+- Updates are the exception: building shairport-sync temporarily writes about 1 GB to the card.
 
 The system is writable, so shut it down from the GUI rather than pulling the plug.
 
@@ -79,7 +85,8 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `rootfs/usr/lib/airsleeve/common.py` | Settings schema, checks and shairport-sync configuration generator |
 | `rootfs/usr/lib/airsleeve/server.py` | Web API and D-Bus link to shairport-sync |
 | `rootfs/usr/lib/airsleeve/helper` | The only part of the GUI that runs as root, with a fixed set of commands |
-| `rootfs/usr/lib/airsleeve/update-shairport` | Builds and installs the latest shairport-sync |
+| `rootfs/usr/lib/airsleeve/update` | Updates Raspberry Pi OS, AirSleeve and shairport-sync |
+| `rootfs/usr/lib/airsleeve/build-shairport` | Builds the latest shairport-sync |
 | `rootfs/usr/lib/airsleeve/kiosk` | Local screen (labwc and Chromium) |
 | `rootfs/usr/lib/airsleeve/hats.json` | HAT list |
 | `rootfs/usr/lib/airsleeve/web/` | Interface |

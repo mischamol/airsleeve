@@ -1,13 +1,17 @@
 #!/usr/bin/python3
 """Creates /run/airsleeve/shairport-sync.conf. Runs as ExecCondition of shairport-sync:
 exit code 1 means 'no audio output', so the service is skipped instead of crashing."""
-import grp, os, subprocess, sys
+import grp, json, os, subprocess, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
 
 v = c.load()
 dev = c.resolve_device(v["output_device"], c.devices())
+applied = f"{c.RUN}/applied"  # lets the GUI see what still needs a restart
+c.write_atomic(applied, json.dumps({"state": c.restart_state(v), "device": dev and dev["id"]}), 0o640)
+if os.geteuid() == 0:
+    os.chown(applied, 0, grp.getgrnam("airsleeve").gr_gid)
 if not dev:
     print("No usable audio output found:", v["output_device"], file=sys.stderr)
     sys.exit(1)

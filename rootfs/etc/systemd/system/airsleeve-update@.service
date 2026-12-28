@@ -1,16 +1,16 @@
 [Unit]
-Description=AirSleeve: build and install the latest shairport-sync
+Description=AirSleeve updates (%i)
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/lib/airsleeve/update-shairport
+ExecStart=/usr/lib/airsleeve/update %i
 RuntimeDirectory=airsleeve-update
 RuntimeDirectoryPreserve=yes
 PrivateMounts=yes
 TimeoutStartSec=3h
-# Music comes first: building only uses what is left.
+# Music comes first: updating only uses what is left.
 Nice=19
 CPUWeight=5
 IOSchedulingClass=idle

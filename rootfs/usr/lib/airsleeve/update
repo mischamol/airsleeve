@@ -1,0 +1,273 @@
+#!/usr/bin/python3 -I
+"""Updates in three steps: Pi OS, AirSleeve and shairport-sync. Runs as root in airsleeve-update@<mode>.
+  check     only looks what is available
+  install   looks and installs, without restarting anything that is playing
+  continue  used by install itself, to go on with the new version of this script
+The GUI follows status.json. What has to restart is left to the user."""
+import fcntl, json, os, re, shutil, socket, subprocess, sys, tarfile, time, urllib.request
+
+LIB, RUN, KEEP = "/usr/lib/airsleeve", "/run/airsleeve-update", "/var/lib/airsleeve-update"
+REPO = "mischamol/airsleeve"
+VERSION = r"\d+(?:\.\d+)+"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/root", "DEBIAN_FRONTEND": "noninteractive"}
+# Package lists stay in RAM, compressed; they would be written to the SD card at every check.
+APT = ["apt-get", "-o", f"Dir::State::Lists={RUN}/lists", "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
+       "-o", "Acquire::GzipIndexes=true", "-o", "Dpkg::Use-Pty=0", "-o", "APT::Update::Error-Mode=any", "-o", "Acquire::http::Timeout=20",
+       "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+# As 'apt upgrade': may add packages, which new kernels need, but never removes any.
+UPGRADE = ["upgrade", "--with-new-pkgs", "--no-install-recommends"]
+NAMES = {"os": "Raspberry Pi OS", "airsleeve": "AirSleeve", "shairport": "shairport-sync"}
+status = {"state": "idle", "steps": []}
+
+
+class Failed(Exception):
+    """The message is shown to the user."""
+
+
+def save():
+    tmp = f"{RUN}/status.new"
+    with open(tmp, "w") as f:
+        json.dump(status, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, f"{RUN}/status.json")
+
+
+def step(key):
+    return next(s for s in status["steps"] if s["key"] == key)
+
+
+def note(key, text, **kw):
+    print(f"{NAMES[key]}: {text}", flush=True)
+    step(key).update(text=text, **kw)
+    save()
+
+
+def run(*a, check=True):
+    r = subprocess.run(a, env=ENV, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if check and r.returncode:
+        print(r.stdout, flush=True)
+        raise Failed(f"{a[0]} failed. See the update log.")
+    return r.stdout
+
+
+def follow(args, line_seen):
+    """Runs a command, copies its output to the log and passes on each line."""
+    p = subprocess.Popen(args, env=ENV, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    for line in p.stdout:
+        print(line, end="", flush=True)
+        line_seen(line.rstrip())
+    return p.wait()
+
+
+def github(path):
+    req = urllib.request.Request(f"https://api.github.com/repos/{path}", headers={"User-Agent": "AirSleeve"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        raise Failed("Could not reach GitHub. Is the player connected to the internet?")
+
+
+def number(v):
+    return [int(x) for x in v.split(".")]
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def found(pattern, text):
+    m = re.search(pattern, text)
+    return m[1] if m else "0"
+
+
+# ---- Pi OS ----
+def os_packages():
+    return re.findall(r"^Inst (\S+)", run(*APT, "-s", *UPGRADE), re.M)
+
+
+def os_check():
+    os.makedirs(f"{RUN}/lists", exist_ok=True)
+    try:
+        run(*APT, "update")
+    except Failed:
+        raise Failed("Could not download the package lists. Is the player connected to the internet?")
+    n = len(os_packages())
+    return {"available": n > 0, "installed": "Debian " + read("/etc/debian_version"), "count": n,
+            "text": f"{n} package{'s' if n != 1 else ''} can be updated." if n else "Up to date."}
+
+
+def hold_services(on):
+    """Keeps packages from restarting services, which would stop the music. The user is asked to restart instead.
+    The link points into a mount that only this job sees, so it does nothing if the job is cut off."""
+    link, d = "/usr/sbin/policy-rc.d", f"{RUN}/policy"
+    if os.path.islink(link) and os.readlink(link) == f"{d}/policy-rc.d":
+        os.unlink(link)
+    if on and not os.path.lexists(link):
+        os.makedirs(d, exist_ok=True)
+        run("mount", "-t", "tmpfs", "-o", "mode=755", "tmpfs", d)
+        with open(f"{d}/policy-rc.d", "w") as f:
+            f.write("#!/bin/sh\nexit 101\n")
+        os.chmod(f.name, 0o755)
+        os.symlink(f.name, link)
+
+
+def os_install():
+    total, done = step("os")["count"], set()
+
+    def seen(line):
+        m = re.match(r"Setting up (\S+)", line)
+        if m:
+            done.add(m[1])
+            note("os", f"Installing packages ({min(len(done), total)} of {total}).")
+    hold_services(True)
+    try:
+        run("dpkg", "--configure", "-a")
+        note("os", f"Downloading {total} package{'s' if total != 1 else ''}.")
+        rc = follow([*APT, "-y", *UPGRADE], seen)
+    finally:
+        hold_services(False)
+    run("apt-get", "clean")
+    if done:  # libraries and the kernel are only replaced everywhere after a restart
+        open(f"{RUN}/reboot", "w").close()
+    if rc:
+        raise Failed("Installing packages failed. See the update log.")
+    return f"{total} package{'s' if total != 1 else ''} updated."
+
+
+# ---- AirSleeve ----
+def airsleeve_check():
+    tags = [t["name"][1:] for t in github(f"{REPO}/tags?per_page=100") if re.fullmatch("v" + VERSION, t["name"])]
+    installed = found(f"({VERSION})", read("/etc/airsleeve-release"))
+    latest = max(tags, key=number, default=installed)
+    newer = number(latest) > number(installed)
+    return {"available": newer, "installed": installed, "latest": latest,
+            "text": f"Version {latest} is available." if newer else "Up to date."}
+
+
+def airsleeve_install():
+    v = step("airsleeve")["latest"]
+    note("airsleeve", f"Installing version {v}.")
+    src = f"{RUN}/source"
+    shutil.rmtree(src, ignore_errors=True)
+    try:
+        with urllib.request.urlopen(f"https://github.com/{REPO}/archive/refs/tags/v{v}.tar.gz", timeout=60) as r, \
+                tarfile.open(fileobj=r, mode="r|gz") as t:
+            t.extractall(src, filter="data")
+    except (OSError, tarfile.TarError):
+        raise Failed("Could not download the new version.")
+    run("bash", f"{src}/airsleeve-{v}/install.sh", "--no-restart")
+    shutil.rmtree(src)
+    return f"Version {v} is installed."
+
+
+# ---- shairport-sync ----
+def shairport_check():
+    latest = {}
+    for p in ("shairport-sync", "nqptp"):
+        latest[p] = github(f"mikebrady/{p}/releases/latest").get("tag_name", "")
+        if not re.fullmatch(VERSION, latest[p]):
+            raise Failed(f"Could not find the latest version of {p}.")
+    ready = os.path.exists(f"{KEEP}/staged/version")
+    at = f"{KEEP}/staged" if ready else "/usr/bin"
+    have = {"shairport-sync": found(f"^({VERSION})", run(f"{at}/shairport-sync", "-V", check=False)),
+            "nqptp": found(f"({VERSION})", run(f"{at}/nqptp", "-V", check=False))}
+    newer = any(number(latest[p]) > number(have[p]) for p in latest)
+    return {"available": newer, "installed": have["shairport-sync"], "latest": latest["shairport-sync"], "nqptp": latest["nqptp"],
+            "text": f"Version {latest['shairport-sync']} is available." if newer
+                    else f"Version {have['shairport-sync']} is ready. Restart AirPlay to use it." if ready else "Up to date."}
+
+
+def shairport_install():
+    s, why = step("shairport"), []
+
+    def seen(line):
+        if line.startswith("> "):
+            note("shairport", line[2:])
+        elif line.startswith("! "):
+            why.append(line[2:])
+    if follow([f"{LIB}/build-shairport", s["latest"], s["nqptp"]], seen):
+        raise Failed((why or ["Building failed. See the update log."])[-1])
+    return f"Version {s['latest']} is ready. Restart AirPlay to use it."
+
+
+CHECK = {"os": os_check, "airsleeve": airsleeve_check, "shairport": shairport_check}
+INSTALL = {"os": os_install, "airsleeve": airsleeve_install, "shairport": shairport_install}
+
+
+def attempt(key, fn):
+    """One failing step does not stop the others."""
+    try:
+        return fn()
+    except Failed as e:
+        note(key, str(e), state="failed", available=False)
+    except Exception as e:
+        print(repr(e), flush=True)
+        note(key, "This step failed. See the update log.", state="failed", available=False)
+
+
+def offline():
+    raise Failed("No internet connection.")
+
+
+def check():
+    status["steps"] = [{"key": k, "name": NAMES[k], "state": "waiting", "text": "", "available": False} for k in NAMES]
+    save()
+    try:  # without internet every source would have to time out separately
+        socket.getaddrinfo("github.com", 443)
+        online = True
+    except OSError:
+        online = False
+    for k in CHECK:
+        note(k, "Checking for updates.", state="running")
+        info = attempt(k, CHECK[k] if online else offline)
+        if info:
+            note(k, info.pop("text"), state="available" if info["available"] else "current", **info)
+
+
+def install(keys):
+    for k in keys:
+        if not step(k)["available"]:
+            continue
+        note(k, "Starting.", state="running")
+        text = attempt(k, INSTALL[k])
+        if text:
+            note(k, text, state="done", available=False)
+            if k == "airsleeve":  # go on with the new version of this script
+                sys.stdout.flush()
+                os.execv(f"{LIB}/update", ["update", "continue"])
+
+
+def main(mode):
+    global status
+    os.umask(0o022)
+    lock = open(f"{RUN}/lock", "w")
+    for _ in range(50):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.1)
+    else:
+        sys.exit("Another update is running.")
+    if mode == "continue":
+        status = json.loads(read(f"{RUN}/status.json"))
+        install(["shairport"])
+    else:
+        status["state"] = "checking" if mode == "check" else "running"
+        check()
+        if mode == "install":
+            install(list(INSTALL))
+    shutil.rmtree(f"{RUN}/lists", ignore_errors=True)
+    status["state"] = "failed" if any(s["state"] == "failed" for s in status["steps"]) else "checked" if mode == "check" else "done"
+    save()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in ("check", "install", "continue"):
+        sys.exit(__doc__)
+    main(sys.argv[1])

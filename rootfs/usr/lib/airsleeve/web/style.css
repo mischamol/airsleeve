@@ -17,6 +17,8 @@ nav { grid-row: 2; display: flex; background: color-mix(in srgb, var(--bg) 82%, 
 nav button { flex: 1; min-width: 0; background: none; border: 0; border-radius: 0; color: var(--dim); font-size: 12px; padding: 0; min-height: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
 nav button[aria-current] { color: var(--accent); }
+nav button { position: relative; }
+nav button.todo::after { content: ""; position: absolute; top: calc(50% - 22px); left: calc(50% + 12px); width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
 svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 svg.i.f { fill: currentColor; stroke-width: 1; }
 
@@ -68,7 +70,15 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 
 /* Settings */
 .page { max-width: 720px; margin: 0 auto; padding: 24px 18px 48px; display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
-.page > h1 { font-size: 28px; margin: 4px 0 2px; letter-spacing: -.02em; }
+.page h1 { font-size: 28px; margin: 4px 0 2px; letter-spacing: -.02em; }
+.head { display: flex; align-items: center; gap: 4px; margin-left: -12px; }
+.list .pick { gap: 16px; } .list .pick:first-child { border-top: 0; } .list svg { color: var(--accent); } .list svg:last-child { color: var(--dim); width: 18px; }
+.steps { list-style: none; counter-reset: s; margin: 0; padding: 0; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); min-height: 64px; }
+.steps li::before { content: counter(s); width: 28px; height: 28px; border-radius: 50%; background: var(--panel2); display: grid; place-items: center; font-size: 14px; font-weight: 600; }
+.steps li > span { color: var(--dim); font-size: 14px; } .steps small { color: var(--dim); font-size: 14px; display: block; }
+.steps .running::before, .steps .available::before { background: var(--accent); color: var(--on-accent); } .steps .running > span, .steps .available > span { color: var(--accent); }
+.steps .failed > span { color: var(--bad); }
 .card { background: var(--panel); border-radius: var(--r); padding: 6px 18px; }
 .card > h2, .card > summary { font-size: 17px; font-weight: 600; margin: 0; padding: 14px 0; }
 .card > summary { cursor: pointer; min-height: var(--tap); }

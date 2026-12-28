@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 """Web GUI and API of AirSleeve. Talks to shairport-sync over D-Bus."""
-import asyncio, hashlib, ipaddress, json, logging, os, re, socket, sys, time
+import asyncio, fcntl, hashlib, ipaddress, json, logging, os, re, socket, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
-from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from aiohttp import web
 from dbus_fast import BusType, Message, MessageType, Variant
 from dbus_fast.aio import MessageBus
 
@@ -15,6 +15,7 @@ RC, ARC, PLAYER = SPS + ".RemoteControl", SPS + ".AdvancedRemoteControl", "org.m
 PROPS = "org.freedesktop.DBus.Properties"
 COMMANDS = {"play": "Play", "pause": "Pause", "playpause": "PlayPause", "next": "Next", "previous": "Previous", "stop": "Stop"}
 ART_DIR = "/run/shairport-sync/art/"
+UPDATE = "/run/airsleeve-update"
 
 
 async def sh(*args, stdin=None, timeout=60):
@@ -58,6 +59,8 @@ class App:
         self.active_device = None
         self.blanked = False
         self.boot_at_start = self._boot_snapshot()
+        self.live_failed = None  # time of the last start, if a live change did not come through
+        self.last_pending = None
 
     # -- D-Bus --
     async def call(self, dest, path, iface, member, sig="", body=()):
@@ -184,23 +187,59 @@ class App:
         except c.Invalid as e:
             warn = [{"text": str(e)}]
         # The GUI is open: the AirPlay password can be set, but is never sent back.
-        return {"values": {**self.settings, "password": ""}, "password_set": bool(self.settings["password"]), "warnings": warn}
+        return {"values": {**self.settings, "password": ""}, "password_set": bool(self.settings["password"]), "warnings": warn,
+                "pending": self.pending(), "version": c._read("/etc/airsleeve-release")}
+
+    def applied_at(self):
+        try:
+            return os.stat(f"{c.RUN}/applied").st_mtime_ns
+        except OSError:
+            return None
+
+    def applied(self):
+        """What shairport-sync was last started with, see genconf."""
+        try:
+            return json.loads(c._read(f"{c.RUN}/applied"))
+        except ValueError:
+            return None
+
+    def pending(self):
+        """What still has to restart before all saved changes are in use. Nothing restarts without asking."""
+        applied = self.applied()
+        wanted = c.resolve_device(self.settings["output_device"], self.devs)
+        try:
+            kiosk = json.loads(c._read(f"{c.RUN}/kiosk.json"))
+        except ValueError:
+            kiosk = None
+        return {
+            "reboot": c.boot_state(c._read(c.BOOT_TXT) + "\n") != c.boot_state(self.boot_at_start + "\n")
+                      or os.path.exists(f"{UPDATE}/reboot"),
+            "airplay": bool(applied) and (applied["state"] != c.restart_state(self.settings) or self.live_failed == self.applied_at()
+                                         or bool(wanted) and wanted["id"] != applied["device"])
+                       or os.path.exists("/var/lib/airsleeve-update/staged/version"),
+            "screen": kiosk is not None and kiosk != c.kiosk_state(self.settings)}
 
     # -- Audio --
     async def device_loop(self):
         """Follows plugging and unplugging; only reads procfs, so no SD card traffic."""
         while True:
             await asyncio.sleep(4)
+            pending = self.pending()
+            if pending != self.last_pending:
+                self.last_pending = pending
+                self.push_settings()
             devs = c.devices()
             ids = lambda l: [d["id"] for d in l]
             if ids(devs) == ids(self.devs):
                 self.devs = devs
                 continue
-            before = c.resolve_device(self.settings["output_device"], self.devs)
+            used = (self.applied() or {}).get("device")
             after = c.resolve_device(self.settings["output_device"], devs)
             self.devs = devs
             self.push("devices", {})
-            if (after or {}).get("id") != (before or {}).get("id"):
+            # Music that is still playing on another device is left alone; the GUI then asks for the restart.
+            playing = self.player.get("status") == "Playing" and used in ids(devs)
+            if (after or {}).get("id") != used and not playing:
                 log.info("output changed to %s", after and after["id"])
                 try:
                     await helper("restart-airplay")
@@ -216,7 +255,7 @@ class App:
 
     # -- Screen --
     def write_kiosk(self):
-        c.write_atomic(f"{c.RUN}/kiosk.json", json.dumps({k: v for k, v in self.settings.items() if k.startswith("kiosk_")}))
+        c.write_atomic(f"{c.RUN}/kiosk.json", json.dumps(c.kiosk_state(self.settings)))
 
     def backlights(self):
         d = "/sys/class/backlight"
@@ -403,7 +442,7 @@ async def patch_settings(req):
         c.check(new, irs)
         changed = {k for k in new if new[k] != A.settings[k]}
         if not changed:
-            return ok({"restarted": False, **A.settings_view()})
+            return ok({"needs": [], **A.settings_view()})
         c.save(new)
         A.settings = new
         restart = any(not c.BY_KEY[k].get("live") and not c.BY_KEY[k].get("scope") for k in changed)
@@ -416,17 +455,21 @@ async def patch_settings(req):
                     name, sig = LIVE[k]
                     await A.set_prop(SPS, name, sig, new[k])
             except Exception as e:
-                log.info("live change failed (%s), restarting", e)
+                log.info("live change failed: %s", e)
+                A.live_failed = A.applied_at()
                 restart = True
-        if restart:
-            await helper("restart-airplay")
-        if any(c.BY_KEY[k].get("scope") == "kiosk" for k in changed):
-            A.write_kiosk()
-            asyncio.get_running_loop().call_later(1, lambda: asyncio.ensure_future(quiet(helper("restart-kiosk"))))
+        screen = any(c.BY_KEY[k].get("scope") == "kiosk" for k in changed)
         if "kiosk_brightness" in changed:
             A.brightness()
     A.push_settings()
-    return ok({"restarted": restart, **A.settings_view()})
+    view = A.settings_view()
+    return ok({"needs": needs(airplay=restart, screen=screen), **view})
+
+
+def needs(**touched):
+    """The restarts that the change just made asks for."""
+    pending = A.pending()
+    return [k for k in touched if touched[k] and pending[k]]
 
 
 async def quiet(coro):
@@ -480,7 +523,7 @@ async def audio(req):
     boot = c._read(c.BOOT_TXT)
     dt = "/proc/device-tree"
     return ok({"devices": A.devs, "active": cur, "mixer": await mixer(cur["card"]) if cur else [],
-               "hats": c.hats(), "boot": c.boot_state(boot + "\n"), "reboot_needed": boot != A.boot_at_start,
+               "hats": c.hats(), "boot": c.boot_state(boot + "\n"),
                "eeprom": {"vendor": c._read(f"{dt}/hat/vendor"), "product": c._read(f"{dt}/hat/product")},
                "model": c._read(f"{dt}/model")})
 
@@ -493,7 +536,8 @@ async def set_hat(req):
         raise c.Invalid("Invalid HAT options")
     c.boot_text(hat, params, onboard)
     await helper("boot-config", hat=hat, params=params, onboard=bool(onboard))
-    return ok({"reboot_needed": c._read(c.BOOT_TXT) != A.boot_at_start})
+    A.push_settings()
+    return ok({"needs": needs(reboot=True)})
 
 
 @routes.post("/api/audio/mixer")
@@ -626,54 +670,68 @@ async def system(req):
         "displays": [re.sub(r"^card\d+-", "", o) for o in outs], "backlight": bool(A.backlights())})
 
 
-def update_status():
+def update_busy():
+    """The update script holds this lock for as long as it runs."""
     try:
-        st = json.loads(c._read("/run/airsleeve-update/status.json"))
-    except ValueError:
-        return {"state": "idle", "text": "", "version": ""}
-    return st
+        with open(f"{UPDATE}/lock") as f:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
 
 
 @routes.get("/api/update")
 async def get_update(req):
-    st = update_status()
-    if st["state"] == "running":  # the job may have been killed without a final status
-        rc, out, _ = await sh("systemctl", "is-active", "airsleeve-update")
-        if out.strip() not in ("active", "activating"):
-            st = update_status()
-            if st["state"] == "running":
-                st = {**st, "state": "failed", "text": "The update was interrupted."}
-    return ok(st)
-
-
-@routes.get("/api/update/check")
-async def check_update(req):
-    """Only contacts GitHub when someone presses the button."""
-    _, out, _ = await sh("shairport-sync", "-V")
-    m = re.match(r"\d+(\.\d+)+", out)
+    busy = update_busy()
     try:
-        async with ClientSession(timeout=ClientTimeout(total=15)) as s:
-            async with s.get("https://api.github.com/repos/mikebrady/shairport-sync/releases/latest") as r:
-                latest = (await r.json())["tag_name"] if r.status == 200 else ""
-    except (ClientError, asyncio.TimeoutError, KeyError, ValueError):
-        latest = ""
-    if not re.fullmatch(r"\d+(\.\d+)+", latest):
-        raise c.Invalid("Could not check for updates. Is the player connected to the internet?")
-    installed = m[0] if m else "0"
-    num = lambda v: [int(x) for x in v.split(".")]
-    return ok({"installed": installed, "latest": latest, "newer": num(latest) > num(installed)})
+        st = json.loads(c._read(f"{UPDATE}/status.json"))
+    except ValueError:
+        st = {"state": "idle", "steps": []}
+    if st["state"] in ("checking", "running") and not busy:
+        st["state"] = "failed"
+        for s in st["steps"]:
+            if s["state"] == "running":
+                s.update(state="failed", text="This step was interrupted.")
+    return ok({**st, "needs": [k for k, v in A.pending().items() if v]})
+
+
+@routes.post("/api/update/{action}")
+async def start_update(req):
+    a = req.match_info["action"]
+    if a not in ("check", "install"):
+        raise web.HTTPNotFound()
+    if update_busy():
+        raise c.Invalid("An update is already running")
+    await helper(f"update-{a}")
+    for _ in range(25):  # until the script has started, so that the next status is the new one
+        if update_busy():
+            break
+        await asyncio.sleep(0.2)
+    return ok()
 
 
 @routes.post("/api/system/{action}")
 async def system_action(req):
     a = req.match_info["action"]
     if a in ("reboot", "poweroff"):
+        if update_busy():
+            raise c.Invalid("An update is running. Wait until it has finished.")
         asyncio.get_running_loop().call_later(1, lambda: asyncio.ensure_future(quiet(helper(a))))
-    elif a in ("restart-airplay", "restart-kiosk", "update-shairport"):
-        await helper(a)
+    elif a == "restart-airplay":
+        try:
+            await helper(a)
+        finally:
+            A.push_settings()
+    elif a == "restart-screen":
+        A.write_kiosk()
+        A.push_settings()
+        asyncio.get_running_loop().call_later(1, lambda: asyncio.ensure_future(quiet(helper("restart-kiosk"))))
     elif a == "hostname":
         await helper("hostname", name=str((await body(req)).get("name", "")))
-        await helper("restart-airplay")
+        A.push_settings()
+        return ok({"needs": needs(airplay=True)})
     else:
         raise web.HTTPNotFound()
     return ok()
@@ -681,7 +739,7 @@ async def system_action(req):
 
 @routes.get("/api/logs")
 async def logs(req):
-    unit = {"airplay": "shairport-sync", "gui": "airsleeve", "kiosk": "airsleeve-kiosk", "update": "airsleeve-update"}.get(req.query.get("unit"))
+    unit = {"airplay": "shairport-sync", "gui": "airsleeve", "kiosk": "airsleeve-kiosk", "update": "airsleeve-update@*"}.get(req.query.get("unit"))
     args = ["-u", unit] if unit else []
     _, out, _ = await sh("journalctl", "-b", "-n", "200", "--no-pager", "-o", "short", *args)
     return web.Response(text=out)
@@ -733,7 +791,8 @@ async def display(req):
 async def start(app):
     global A
     A = App()
-    A.write_kiosk()
+    if not os.path.exists(f"{c.RUN}/kiosk.json"):  # keep it when only this server restarts: the screen still uses it
+        A.write_kiosk()
     A.brightness()
     app["tasks"] = [asyncio.create_task(t) for t in (A.dbus_loop(), A.refresh_loop(), A.device_loop())]
 

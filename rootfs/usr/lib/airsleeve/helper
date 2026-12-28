@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """The only part of the GUI that runs as root. Fixed commands, all input is checked."""
-import json, os, re, subprocess, sys
+import json, os, re, shutil, subprocess, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, "/usr/lib/airsleeve")
 import common as c
@@ -38,7 +38,9 @@ def hostname(d):
     with open("/etc/hosts") as f:
         lines = [l for l in f.read().splitlines() if not l.startswith("127.0.1.1")]
     c.write_atomic("/etc/hosts", "\n".join(lines + [f"127.0.1.1\t{n}"]) + "\n")
-    run("systemctl", "restart", "avahi-daemon")
+    # Restarting avahi would take AirPlay down with it, so only do that if renaming fails.
+    if run("busctl", "call", "org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "SetHostName", "s", n).returncode:
+        run("systemctl", "restart", "avahi-daemon")
 
 
 def wifi_connect(d):
@@ -69,12 +71,61 @@ def wifi_forget(d):
     must("nmcli", "connection", "delete", "uuid", d["uuid"])
 
 
+STAGED, PREVIOUS = "/var/lib/airsleeve-update/staged", "/var/lib/airsleeve-update/previous"
+
+
+def install_programs(src):
+    for b in ("nqptp", "shairport-sync"):
+        must("install", "-m755", f"{src}/{b}", f"/usr/bin/{b}.new")
+    must("setcap", "cap_net_bind_service=+ep", "/usr/bin/nqptp.new")
+    for b in ("nqptp", "shairport-sync"):
+        os.replace(f"/usr/bin/{b}.new", f"/usr/bin/{b}")
+    os.sync()
+    run("systemctl", "restart", "nqptp", "shairport-sync")
+
+
+def healthy():
+    """'inactive' is fine for shairport-sync: without an audio output it is skipped."""
+    state = lambda u: run("systemctl", "is-active", u).stdout.strip()
+    return state("nqptp") == "active" and state("shairport-sync") in ("active", "inactive") \
+        and run("systemctl", "show", "-P", "NRestarts", "shairport-sync").stdout.strip() == "0"
+
+
+def restart_airplay(d):
+    """Restarts AirPlay, and first installs a new version if the updater has one ready."""
+    if not os.path.exists(f"{STAGED}/version"):
+        return must("systemctl", "restart", "shairport-sync")
+    version = c._read(f"{STAGED}/version")
+    os.makedirs(PREVIOUS, exist_ok=True)
+    for b in ("nqptp", "shairport-sync"):
+        shutil.copy2(f"/usr/bin/{b}", PREVIOUS)
+    try:
+        install_programs(STAGED)
+        time.sleep(12)
+        good = healthy()
+    finally:
+        shutil.rmtree(STAGED)
+    if not good:
+        install_programs(PREVIOUS)
+        raise c.Invalid(f"shairport-sync {version} did not start. The previous version was restored.")
+
+
+def reboot(d):
+    if os.path.exists(f"{STAGED}/version"):
+        try:
+            restart_airplay(d)
+        except c.Invalid as e:
+            print(e, file=sys.stderr)
+    must("systemctl", "reboot")
+
+
 VERBS = {
-    "restart-airplay": lambda d: must("systemctl", "restart", "shairport-sync"),
+    "restart-airplay": restart_airplay,
     "restart-kiosk": lambda d: must("systemctl", "restart", "airsleeve-kiosk"),
-    "reboot": lambda d: must("systemctl", "reboot"),
+    "reboot": reboot,
     "poweroff": lambda d: must("systemctl", "poweroff"),
-    "update-shairport": lambda d: must("systemctl", "start", "--no-block", "airsleeve-update"),
+    "update-check": lambda d: must("systemctl", "start", "--no-block", "airsleeve-update@check"),
+    "update-install": lambda d: must("systemctl", "start", "--no-block", "airsleeve-update@install"),
     "alsa-store": lambda d: must("alsactl", "store"),
     "wifi-scan": lambda d: run("nmcli", "device", "wifi", "rescan") and None,
     "boot-config": boot_config, "hostname": hostname,
