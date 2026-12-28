@@ -1,0 +1,23 @@
+#!/bin/bash
+# Compiles nqptp and shairport-sync into /out. Runs as root inside a throwaway copy of the system:
+# used by build/compile.sh for the image and by update-shairport on the Raspberry Pi.
+#   compile NQPTP_TAG SHAIRPORT_TAG
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive HOME=/root LC_ALL=C.UTF-8
+J=$(nproc); M=$(awk '/MemAvailable/{print int($2/500000)}' /proc/meminfo); [ "$M" -ge "$J" ] || J=$((M > 0 ? M : 1))
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config \
+  libpopt-dev libconfig-dev libasound2-dev libavahi-client-dev libssl-dev libsoxr-dev libplist-dev \
+  libsodium-dev uuid-dev libgcrypt-dev xxd libplist-utils libavutil-dev libavcodec-dev libavformat-dev \
+  libswresample-dev libsndfile1-dev libglib2.0-dev systemd-dev libcap2-bin >/dev/null
+cd /root
+git -c advice.detachedHead=false clone -q --depth 1 -b "$1" https://github.com/mikebrady/nqptp
+git -c advice.detachedHead=false clone -q --depth 1 -b "$2" https://github.com/mikebrady/shairport-sync
+( cd nqptp; autoreconf -fi; ./configure --prefix=/usr --with-systemd-startup; make -j"$J"; make install DESTDIR=/out )
+( cd shairport-sync; autoreconf -fi
+  ./configure --prefix=/usr --sysconfdir=/etc --with-alsa --with-soxr --with-avahi --with-ssl=openssl \
+    --with-systemd-startup --with-airplay-2 --with-convolution --with-dbus-interface \
+    --with-mpris-interface --with-metadata
+  make -j"$J"; make install DESTDIR=/out )
+strip /out/usr/bin/shairport-sync /out/usr/bin/nqptp
+/out/usr/bin/shairport-sync -V; /out/usr/bin/nqptp -V

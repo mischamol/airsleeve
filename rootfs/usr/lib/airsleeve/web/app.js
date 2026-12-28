@@ -105,28 +105,30 @@ function drawPlayer() {
   u.play.replaceChildren(icon(playing ? "pause" : "play")); u.play.setAttribute("aria-label", playing ? "Pause" : "Play");
   const set = (b, v) => { b.style.visibility = v === "Not Available" || !v ? "hidden" : ""; b.setAttribute("aria-pressed", String(v !== "Off")); };
   set(u.shuffle, P.shuffle); set(u.loop, P.loop); u.loop.title = P.loop === "One" ? "Repeat track" : "Repeat";
-  if (!dragging) { u.vol.value = P.volume; u.vol.style.setProperty("--p", P.volume + "%"); }
+  if (!dragging) { u.vol.value = P.volume; u.vol.style.setProperty("--p", P.volume + "%"); u.db.textContent = db(P.volume); }
   u.prog.hidden = !(P.length > 0);
   u.tech.textContent = [P.client, fmt(P.source_format)].filter(Boolean).join(" · ");
   tick();
 }
+// AirPlay volume runs from -30 to 0 dB; 0% is mute.
+const db = (p) => (+p ? num(Math.round((+p * 0.3 - 30) * 2) / 2, "dB") : "Muted");
 const fmt = (s) => { const m = /^(\w+)\/(\d+)\/(\w+)/.exec(s || ""); return m ? `${m[1]} ${num(m[2] / 1000)} kHz` : ""; };
 function buildPlayer() {
   const btn = (n, label, cls = "") => h("button", { class: "icon " + cls, "aria-label": label, onclick: act(() => api("player/" + (n === "play" ? "playpause" : n), "POST", {})) }, icon(n));
   const u = (ui = { artId: undefined, art: h("div", { class: "art" }), title: h("h1"), artist: h("b"), album: h("span"),
     shuffle: btn("shuffle", "Shuffle"), prev: btn("previous", "Previous", "mid"), play: btn("play", "Play", "big"), next: btn("next", "Next", "mid"), loop: btn("loop", "Repeat"),
-    vol: h("input", { type: "range", min: "0", max: "100", "aria-label": "Volume" }), fill: h("i"), t1: h("span"), t2: h("span"), tech: h("div", { class: "tech" }) });
+    vol: h("input", { type: "range", min: "0", max: "100", "aria-label": "Volume" }), db: h("output"), fill: h("i"), t1: h("span"), t2: h("span"), tech: h("div", { class: "tech" }) });
   u.prog = h("div", {}, h("div", { class: "bar" }, u.fill), h("div", { class: "times" }, u.t1, u.t2));
   let last = 0, pend, rel;
   const send = act((v) => api("player/volume", "POST", { value: +v }));
   u.vol.oninput = () => {
-    dragging = true; clearTimeout(rel); u.vol.style.setProperty("--p", u.vol.value + "%");
+    dragging = true; clearTimeout(rel); u.vol.style.setProperty("--p", u.vol.value + "%"); u.db.textContent = db(u.vol.value);
     clearTimeout(pend); const wait = Math.max(0, 120 - (performance.now() - last));
     pend = setTimeout(() => { last = performance.now(); send(u.vol.value); }, wait);
     rel = setTimeout(() => (dragging = false), 1200);
   };
   u.root = h("div", { class: "player" }, u.art, h("div", { class: "now" }, h("div", {}, u.title, h("div", { class: "sub" }, u.artist, u.album)),
-    u.prog, h("div", { class: "ctl" }, u.shuffle, u.prev, u.play, u.next, u.loop), h("div", { class: "vol" }, icon("low"), u.vol, icon("high")), u.tech));
+    u.prog, h("div", { class: "ctl" }, u.shuffle, u.prev, u.play, u.next, u.loop), h("div", { class: "vol" }, icon("low"), u.vol, icon("high"), u.db), u.tech));
   $("#main").replaceChildren(u.root);
 }
 function tick() {
@@ -257,7 +259,7 @@ const pages = {
       card("Power", s.backlight ? F("kiosk_brightness") : null, F("kiosk_blank_minutes"))];
   },
   async system() {
-    const s = await api("system"), w = await api("wifi"), v = conf.values;
+    const s = await api("system"), w = await api("wifi"), up = await api("update");
     const rows = { Model: s.model, Address: s.ips.map((i) => i.ip).join(", ") || "No network", "Shairport Sync": s.airplay || "Not running", Image: s.image,
       Temperature: s.temp && num(s.temp.toFixed(0), "°C"), Memory: `${size(s.mem_free)} free of ${size(s.mem_total)}`, Storage: `${size(s.disk_free)} free of ${size(s.disk_total)}`,
       "Uptime": s.uptime > 86400 ? Math.floor(s.uptime / 86400) + " days" : s.uptime > 3600 ? Math.floor(s.uptime / 3600) + " h" : Math.floor(s.uptime / 60) + " min", "Written since boot": s.written !== null && size(s.written) };
@@ -271,8 +273,10 @@ const pages = {
           h("div", { class: "btns" }, button("Scan for networks", async () => { toast("Scanning…"); await api("wifi?scan=1"); render(); }),
             w.saved.map((c) => button(`Forget ${c.name}`, async () => { if (await ask("Forget network?", c.name, "Forget")) { await api("wifi/forget", "POST", { uuid: c.uuid }); render(); } })))] : h("p", { class: "note" }, "No wifi adapter found.")),
       card("Status", h("dl", {}, Object.entries(rows).filter(([, x]) => x).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)]))),
+      card("Updates", h("div", { class: "row" }, h("div", {}, "shairport-sync", h("small", {}, up.text || "Downloads, builds and installs the latest release.")),
+        button(up.state === "running" ? "Updating…" : "Update", updateShairport))),
       more("Sync and diagnostics", fields("sync")),
-      more("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log),
+      more("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log),
     ];
   },
 };
@@ -289,6 +293,20 @@ async function power(a) {
   if (!(await ask(off ? "Shut down the Raspberry Pi?" : "Restart the Raspberry Pi?", off ? "After that, you can only turn it on with the power button or by reconnecting power." : "This takes about a minute.", off ? "Shut down" : "Restart"))) return;
   await api("system/" + a, "POST", {}); toast(off ? "Shutting down…" : "Restarting…");
 }
+async function updateShairport() {
+  if ((await api("update")).state === "running") return toast("The update is still running");
+  toast("Checking for updates…");
+  const u = await api("update/check");
+  if (!u.newer) return toast(`You already have the latest version (${u.installed})`);
+  if (!(await ask(`Update to shairport-sync ${u.latest}?`, `You now have ${u.installed}. The new version is built on the Raspberry Pi, which can take a long time. Do not turn it off. Music keeps playing, but stops briefly at the end.`, "Update"))) return;
+  await api("system/update-shairport", "POST", {}); toast("Update started"); setTimeout(render, 1500);
+}
+// Follow a running update while the System page is open.
+let upText = "";
+setInterval(async () => {
+  if (tab !== "system" || document.hidden || editing()) return;
+  try { const u = await api("update"); if (u.text !== upText) { upText = u.text; render(); } } catch { /* the player is restarting */ }
+}, 4000);
 async function join(n) {
   let pw = "";
   if (n.secure) { pw = await ask(`Connect to ${n.ssid}`, "", "Connect", h("input", { type: "password", autocomplete: "off", "aria-label": "Wifi password", placeholder: "Password" })); if (pw === null) return; }

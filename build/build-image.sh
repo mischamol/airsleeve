@@ -48,7 +48,7 @@ install -m644 "$L/log2ram.conf" $M/etc/log2ram.conf; install -m644 "$L/log2ram.l
 sed -i 's/^SIZE=.*/SIZE=64M/; s/^#NOTIFICATION=true/NOTIFICATION=false/' $M/etc/log2ram.conf
 rm -rf "$L"
 rsync -rl --chmod=D755,F644 "$SRC/rootfs/" $M/
-chmod 755 $M/usr/lib/airsleeve/{genconf,helper,kiosk,server.py}; chmod 440 $M/etc/sudoers.d/airsleeve
+chmod 755 $M/usr/lib/airsleeve/{genconf,helper,kiosk,server.py,compile,update-shairport}; chmod 440 $M/etc/sudoers.d/airsleeve
 echo "AirSleeve $IMAGE_VERSION" > $M/etc/airsleeve-release
 
 cat > $M/root/in.sh <<'IN'

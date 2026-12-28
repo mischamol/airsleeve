@@ -4,7 +4,7 @@ import asyncio, hashlib, ipaddress, json, logging, os, re, socket, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
-from aiohttp import web
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from dbus_fast import BusType, Message, MessageType, Variant
 from dbus_fast.aio import MessageBus
 
@@ -626,12 +626,50 @@ async def system(req):
         "displays": [re.sub(r"^card\d+-", "", o) for o in outs], "backlight": bool(A.backlights())})
 
 
+def update_status():
+    try:
+        st = json.loads(c._read("/run/airsleeve-update/status.json"))
+    except ValueError:
+        return {"state": "idle", "text": "", "version": ""}
+    return st
+
+
+@routes.get("/api/update")
+async def get_update(req):
+    st = update_status()
+    if st["state"] == "running":  # the job may have been killed without a final status
+        rc, out, _ = await sh("systemctl", "is-active", "airsleeve-update")
+        if out.strip() not in ("active", "activating"):
+            st = update_status()
+            if st["state"] == "running":
+                st = {**st, "state": "failed", "text": "The update was interrupted."}
+    return ok(st)
+
+
+@routes.get("/api/update/check")
+async def check_update(req):
+    """Only contacts GitHub when someone presses the button."""
+    _, out, _ = await sh("shairport-sync", "-V")
+    m = re.match(r"\d+(\.\d+)+", out)
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=15)) as s:
+            async with s.get("https://api.github.com/repos/mikebrady/shairport-sync/releases/latest") as r:
+                latest = (await r.json())["tag_name"] if r.status == 200 else ""
+    except (ClientError, asyncio.TimeoutError, KeyError, ValueError):
+        latest = ""
+    if not re.fullmatch(r"\d+(\.\d+)+", latest):
+        raise c.Invalid("Could not check for updates. Is the player connected to the internet?")
+    installed = m[0] if m else "0"
+    num = lambda v: [int(x) for x in v.split(".")]
+    return ok({"installed": installed, "latest": latest, "newer": num(latest) > num(installed)})
+
+
 @routes.post("/api/system/{action}")
 async def system_action(req):
     a = req.match_info["action"]
     if a in ("reboot", "poweroff"):
         asyncio.get_running_loop().call_later(1, lambda: asyncio.ensure_future(quiet(helper(a))))
-    elif a in ("restart-airplay", "restart-kiosk"):
+    elif a in ("restart-airplay", "restart-kiosk", "update-shairport"):
         await helper(a)
     elif a == "hostname":
         await helper("hostname", name=str((await body(req)).get("name", "")))
@@ -643,7 +681,7 @@ async def system_action(req):
 
 @routes.get("/api/logs")
 async def logs(req):
-    unit = {"airplay": "shairport-sync", "gui": "airsleeve", "kiosk": "airsleeve-kiosk"}.get(req.query.get("unit"))
+    unit = {"airplay": "shairport-sync", "gui": "airsleeve", "kiosk": "airsleeve-kiosk", "update": "airsleeve-update"}.get(req.query.get("unit"))
     args = ["-u", unit] if unit else []
     _, out, _ = await sh("journalctl", "-b", "-n", "200", "--no-pager", "-o", "short", *args)
     return web.Response(text=out)

@@ -2,7 +2,7 @@
 
 A minimal image that turns a Raspberry Pi 4 or 5 into an AirPlay 2 player. It combines [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9 with a web GUI, HAT support and a touchscreen display, and is based on Raspberry Pi OS Lite (Debian 13, 64-bit).
 
-> **Test release.** AirSleeve has only been tested in a virtual machine. A real Raspberry Pi, HATs, Touch Display 2, wifi and AirPlay 2 from an Apple device are still untested.
+> **Test release.** AirSleeve is mostly tested in a virtual machine. Playback is confirmed on a Raspberry Pi 4 with an Audiophonics Digipi+ Pro. Raspberry Pi 5, other HATs and wifi are still untested.
 
 ## Installing
 
@@ -24,12 +24,24 @@ For DACs with their own volume control (such as the PCM51xx), you can set the vo
 
 Upload an impulse response (WAV, FLAC or AIFF) in the **Sound** tab. Its sample rate must match that of the output. AirPlay uses 44.1 and 48 kHz, so upload a file for each, or fix the output at one sample rate.
 
+## Updating
+
+**shairport-sync:** press **Update** under **System > Updates**. AirSleeve looks up the latest release on GitHub, downloads the source of shairport-sync and nqptp, builds both on the Raspberry Pi and installs them. This needs an internet connection and 3 GB of free space, and can take a long time. Music keeps playing, but stops briefly at the end. If the new version does not start, the previous one is restored. Compilers and sources are removed afterwards.
+
+**AirSleeve itself:** log in over SSH and run the commands below. Your settings are kept.
+
+```bash
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.1.1.tar.gz | tar xz
+sudo airsleeve-0.1.1/install.sh
+```
+
 ## SD card writes
 
 - Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
-- Automatic apt jobs are off, so **you install security updates yourself** over SSH: `sudo apt update && sudo apt upgrade`. To update shairport-sync, build a new image.
+- Automatic apt jobs are off, so **you install security updates yourself** over SSH: `sudo apt update && sudo apt upgrade`.
 - Settings are only written when you change something.
+- Updating shairport-sync is the exception: the build temporarily writes about 1 GB to the card.
 
 The system is writable, so shut it down from the GUI rather than pulling the plug.
 
@@ -48,14 +60,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.1.img.xz image/
+build/vm.sh pull out/airsleeve-0.1.1.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.1.img.xz
+python3 build/make-manifest.py image/airsleeve-0.1.1.img.xz
 ```
 
 If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
@@ -67,10 +79,12 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `rootfs/usr/lib/airsleeve/common.py` | Settings schema, checks and shairport-sync configuration generator |
 | `rootfs/usr/lib/airsleeve/server.py` | Web API and D-Bus link to shairport-sync |
 | `rootfs/usr/lib/airsleeve/helper` | The only part of the GUI that runs as root, with a fixed set of commands |
+| `rootfs/usr/lib/airsleeve/update-shairport` | Builds and installs the latest shairport-sync |
 | `rootfs/usr/lib/airsleeve/kiosk` | Local screen (labwc and Chromium) |
 | `rootfs/usr/lib/airsleeve/hats.json` | HAT list |
 | `rootfs/usr/lib/airsleeve/web/` | Interface |
 | `build/` | Build and test scripts |
+| `install.sh` | Updates AirSleeve on an existing installation |
 | `tests/` | Tests for the settings logic and mixer detection |
 
 ## Software used

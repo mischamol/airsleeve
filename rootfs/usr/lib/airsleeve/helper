@@ -74,6 +74,7 @@ VERBS = {
     "restart-kiosk": lambda d: must("systemctl", "restart", "airsleeve-kiosk"),
     "reboot": lambda d: must("systemctl", "reboot"),
     "poweroff": lambda d: must("systemctl", "poweroff"),
+    "update-shairport": lambda d: must("systemctl", "start", "--no-block", "airsleeve-update"),
     "alsa-store": lambda d: must("alsactl", "store"),
     "wifi-scan": lambda d: run("nmcli", "device", "wifi", "rescan") and None,
     "boot-config": boot_config, "hostname": hostname,

@@ -1,0 +1,71 @@
+#!/bin/bash
+# Builds the latest shairport-sync and nqptp releases on the Raspberry Pi and installs them.
+# Everything happens in an overlay on a temporary disk image, so no compilers or sources stay behind.
+# Runs as airsleeve-update.service. SHAIRPORT_TAG and NQPTP_TAG can be set to pick a version.
+set -euo pipefail
+LIB=/usr/lib/airsleeve; RUN=/run/airsleeve-update; TMP=/var/cache/airsleeve-build; KEEP=/var/lib/airsleeve-update
+IMG=$TMP/disk.img; T=$RUN/disk; TEXT=; TAG=
+status() {
+  TEXT=$2; echo "$2"
+  printf '{"state": "%s", "text": "%s", "version": "%s"}\n' "$1" "$2" "$TAG" > $RUN/status.new
+  chmod 644 $RUN/status.new; mv $RUN/status.new $RUN/status.json
+}
+cleanup() {
+  rc=$?; set +e
+  umount -R $T/root 2>/dev/null; umount $T 2>/dev/null; rm -rf $TMP
+  [ $rc = 0 ] || [ "$TEXT" = "${FAILED:-}" ] || status failed "Update failed during: $TEXT Nothing was changed."
+}
+fail() { FAILED=$1; status failed "$1"; exit 1; }
+latest() {
+  curl -fsS --max-time 20 "https://api.github.com/repos/mikebrady/$1/releases/latest" \
+    | python3 -c 'import json, re, sys; t = json.load(sys.stdin)["tag_name"]; assert re.fullmatch(r"[0-9]+(\.[0-9]+)+", t); print(t)'
+}
+umask 022; trap cleanup EXIT
+
+status running "Checking the latest version."
+TAG=${SHAIRPORT_TAG:-$(latest shairport-sync)}; NQ=${NQPTP_TAG:-$(latest nqptp)}
+[ "$(df --output=avail -k / | tail -1)" -gt 3000000 ] || fail "Not enough free space on the SD card (3 GB needed)."
+
+status running "Preparing the build."
+rm -rf $TMP; mkdir -p $TMP $T; truncate -s 3G $IMG
+mkfs.ext4 -q -O ^has_journal -E lazy_itable_init=1 $IMG; mount -o loop,noatime $IMG $T
+mkdir $T/up $T/work $T/root
+mount -t overlay overlay -o lowerdir=/,upperdir=$T/up,workdir=$T/work $T/root
+R=$T/root
+mount -t proc proc $R/proc; mount --rbind /dev $R/dev; mount --make-rslave $R/dev
+mount -t tmpfs tmpfs $R/run; mount -t tmpfs tmpfs $R/tmp
+rm -f $R/etc/resolv.conf; cat /etc/resolv.conf > $R/etc/resolv.conf
+printf '#!/bin/sh\nexit 101\n' > $R/usr/sbin/policy-rc.d; chmod 755 $R/usr/sbin/policy-rc.d
+
+status running "Downloading and building shairport-sync $TAG and nqptp $NQ. This takes a while."
+chroot $R /bin/bash $LIB/compile "$NQ" "$TAG" > $RUN/build.log 2>&1 || { tail -40 $RUN/build.log; false; }
+
+status running "Checking the new version."
+V=$(chroot $R /out/usr/bin/shairport-sync -V); N=$(chroot $R /out/usr/bin/nqptp -V); echo "$V"; echo "$N"
+for f in AirPlay2 ALSA soxr convolution metadata dbus mpris; do [[ $V == *$f* ]] || fail "The new version lacks $f. Nothing was changed."; done
+smi() { grep -oE 'smi[0-9]+' <<< "$1" | head -1; }
+[ "$(smi "$V")" = "$(smi "$N")" ] || fail "shairport-sync $TAG and nqptp $NQ do not match. Nothing was changed."
+# A new version may need libraries that are not installed yet.
+missing=$(ldd $R/out/usr/bin/shairport-sync $R/out/usr/bin/nqptp | awk '/not found/{print $1}' | sort -u)
+if [ -n "$missing" ]; then
+  pkgs=$(for l in $missing; do chroot $R dpkg -S "*/$l" | head -1 | cut -d: -f1; done | sort -u)
+  status running "Installing extra libraries."
+  apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null
+  apt-get clean; rm -rf /var/lib/apt/lists/*
+fi
+
+status running "Installing shairport-sync $TAG."
+mkdir -p $KEEP; cp /usr/bin/shairport-sync /usr/bin/nqptp $KEEP/
+put() {  # put SOURCE_DIR: replaces both programs and restarts them
+  for b in nqptp shairport-sync; do install -m755 "$1/$b" /usr/bin/$b.new; done
+  setcap cap_net_bind_service=+ep /usr/bin/nqptp.new
+  mv /usr/bin/nqptp.new /usr/bin/nqptp; mv /usr/bin/shairport-sync.new /usr/bin/shairport-sync; sync
+  systemctl restart nqptp shairport-sync || true
+}
+put $R/out/usr/bin; sleep 12
+# 'inactive' is fine for shairport-sync: without an audio output it is skipped.
+if ! systemctl -q is-active nqptp || [[ ! $(systemctl is-active shairport-sync) =~ ^(active|inactive)$ ]] \
+    || [ "$(systemctl show -P NRestarts shairport-sync)" != 0 ]; then
+  put $KEEP; fail "Version $TAG did not start. The previous version was restored."
+fi
+status done "shairport-sync $TAG is installed."

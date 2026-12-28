@@ -35,6 +35,7 @@
 {"id": "allo-piano-dac-2-1", "vendor": "Allo", "name": "Piano DAC 2.1", "overlay": "allo-piano-dac-plus-pcm512x-audio", "params": ["glb_mclk"]},
 {"id": "audiophonics-es9018-es9023-tda1387", "vendor": "Audiophonics", "name": "ES9018 / ES9023 / TDA1387", "overlay": "i2s-dac"},
 {"id": "audiophonics-i-sabre-es9028q2m-es9038q2m", "vendor": "Audiophonics", "name": "I-Sabre ES9028Q2M / ES9038Q2M", "overlay": "i-sabre-q2m"},
+{"id": "audiophonics-digi-pro", "vendor": "Audiophonics", "name": "DIGI Pro / Digipi+ Pro (WM8804)", "overlay": "hifiberry-digi-pro", "note": "According to Audiophonics, this board does not work with a Raspberry Pi 4 revision 1.5"},
 {"id": "audiophonics-pcm5102", "vendor": "Audiophonics", "name": "PCM5102", "overlay": "hifiberry-dac"},
 {"id": "audiophonics-pcm5122", "vendor": "Audiophonics", "name": "PCM5122", "overlay": "hifiberry-dacplus", "params": ["slave", "leds_off"]},
 {"id": "pimoroni-phat-dac-pirate-audio", "vendor": "Pimoroni", "name": "pHAT DAC / Pirate Audio", "overlay": "hifiberry-dac"},
