@@ -332,7 +332,7 @@ const pages = {
   // Every album on the disks and the share, sorted by artist.
   async files() {
     const [b, all] = await Promise.all([api("music/browse"), api("music/albums").catch(() => null)]);
-    const list = all ? all.albums : [], url = (a) => a.cover === undefined ? "/api/music/cover?path=" + encodeURIComponent(a.path) : a.cover ? "/api/music/cover?id=" + a.cover : null, count = h("span", { class: "note", id: "count" });
+    const list = all ? all.albums : [], url = (a) => a.own ? `/api/music/cover?path=${encodeURIComponent(a.path)}&v=${a.own}` : a.cover === undefined ? "/api/music/cover?path=" + encodeURIComponent(a.path) : a.cover ? "/api/music/cover?id=" + a.cover : null, count = h("span", { class: "note", id: "count" });
     scan = all;
     const tiles = list.map((a) => [`${a.artist} ${a.name}`.toLowerCase(), tile(picture(url(a), a.name, "note"), a.name, a.artist, () => openFolder(a.path, true), P.kind === "files" && P.path?.slice(0, P.path.lastIndexOf("/")) === a.path)]);
     const filter = () => {
@@ -380,13 +380,16 @@ const pages = {
     const at = folder, name = folderName(), song = (f, i) => h("button", { class: "pick song", "data-file": f, onclick: () => play({ kind: "files", path: at + "/" + f }), ...(P.kind === "files" && P.path === at + "/" + f ? { "aria-current": "true" } : {}) },
       h("i", {}, String(i + 1)), h("span", {}, f.replace(/\.[^.]+$/, "").replace(/^\d{1,3}[ ._-]+(?=\S)/, "")), h("small", {}));
     if (!b.dirs.length && !b.files.length) return [h("p", { class: "note" }, "There is no music in this folder.")];
-    const url = (p, big) => "/api/music/cover?path=" + encodeURIComponent(p) + (big ? "&big=1" : "");
+    const url = (p, big) => "/api/music/cover?path=" + encodeURIComponent(p) + "&v=" + b.covers + (big ? "&big=1" : "");
+    const setCover = async (f, done) => { await api("music/cover?path=" + encodeURIComponent(at), "POST", f); toast(done); $("#main").dataset.tab = ""; await render(); };
+    const file = h("input", { type: "file", accept: "image/jpeg,image/png,image/gif,image/webp", hidden: true, onchange: act(async (e) => { const f = new FormData(); f.append("file", e.target.files[0]); toast("Adding the cover…"); await setCover(f, "Cover added"); }) });
+    const change = h("div", { class: "btns" }, kiosk ? null : [file, button(b.own ? "Change cover" : "Choose a cover", () => file.click())], b.own ? button("Remove my cover", async () => { if (await ask("Remove your cover?", "The cover in the music files is shown again, if there is one.", "Remove")) await setCover({}, "Cover removed"); }) : null);
     const list = b.files.length ? card("", b.files.map(song)) : null, by = h("p", { class: "note" });
     const title = h("h2", {}, name);
     if (list) fillAlbum(at, list, title, by);
     return [b.dirs.length ? h("div", { class: "btns" }, button("Play all", () => play({ kind: "files", path: at, folder: true }), "primary"), button("Shuffle", () => play({ kind: "files", path: at, folder: true, shuffle: true }))) : null,
       b.dirs.length ? h("div", { class: "grid" }, b.dirs.map((d) => tile(picture(url(at + "/" + d), d, "folder"), d, "", () => openFolder(at + "/" + d)))) : null,
-      list && !b.dirs.length ? h("div", { class: "album" }, picture(url(at, true), name, "note"), h("div", {}, title, by)) : null, list];
+      list && !b.dirs.length ? h("div", { class: "album" }, picture(url(at, true), name, "note"), h("div", {}, title, by, change)) : null, list, list && b.dirs.length ? change : null];
   },
   async "settings/share"() {
     const s = await api("share"), F = (id, label, help, value, type = "text") => h("div", { class: "row" }, h("div", {}, h("label", { for: id }, label), help ? h("small", {}, help) : null),
@@ -435,12 +438,16 @@ const pages = {
   },
   async dsp() {
     const irs = await api("ir"), v = conf.values, F = (k) => field(schema.find((s) => s.key === k));
+    // shairport-sync uses the first file with the right rate and channels, or else a mono one: show only what it really uses
+    const clash = (a, b) => a.rate === b.rate && (a.channels === b.channels || a.channels === 1 || b.channels === 1), used = [];
+    for (const i of v.ir_files.map((n) => irs.find((x) => x.name === n)).filter(Boolean).sort((a, b) => (a.channels === 1) - (b.channels === 1))) if (!used.some((x) => clash(x, i))) used.push(i);
     const file = h("input", { type: "file", accept: ".wav,.flac,.aif,.aiff,.w64", hidden: true, onchange: act(async (e) => {
       const f = new FormData(); f.append("file", e.target.files[0]); await api("ir", "POST", f); toast("Impulse response added"); render(); }) });
     return [...warnings(),
       card("Convolution", F("convolution_enabled"), irs.length ? null : h("p", { class: "note" }, "Add an impulse response, such as a room correction from REW. Use a separate file for each sample rate (44.1 and 48 kHz)."),
-        irs.map((i) => { const on = v.ir_files.includes(i.name); return h("div", { class: "rng" }, pick(on, () => save({ ir_files: on ? v.ir_files.filter((n) => n !== i.name) : [...v.ir_files, i.name] }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))} s`, true),
-          on ? null : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })); }),
+        irs.length > 1 ? h("p", { class: "note" }, "One filter works at a time: the one for the sample rate that is playing. Choose one for each sample rate.") : null,
+        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return h("div", { class: "rng" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))} s`, true),
+          on ? null : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })); }),
         kiosk ? h("p", { class: "note" }, "Add files from a computer or phone.") : h("div", { class: "btns" }, file, button("Add impulse response", () => file.click())),
         F("convolution_gain"), F("convolution_max_length_in_seconds"), F("convolution_thread_pool_size")),
       card("Loudness", v.volume_mode === "hardware" ? h("p", { class: "note" }, "Loudness only works with software volume. You are using hardware volume; change that under Settings > Output.") : [F("loudness_enabled"), F("loudness_reference_volume_db")])];

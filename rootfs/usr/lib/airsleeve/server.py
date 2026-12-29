@@ -565,6 +565,16 @@ async def music_edit(req):
 
 @routes.post("/api/music/stations/logo")
 async def music_set_logo(req):
+    return ok(await A.ask_media("POST", "/stations/logo", params={k: req.query[k] for k in ("url", "from") if k in req.query}, data=await upload(req)))
+
+
+@routes.post("/api/music/cover")
+async def music_set_cover(req):
+    return ok(await A.ask_media("POST", "/cover", params={"path": req.query["path"]}, data=await upload(req)))
+
+
+async def upload(req):
+    """The picture in a form, or nothing."""
     data = b""
     if req.content_type == "multipart/form-data":
         part = await (await req.multipart()).next()
@@ -572,7 +582,7 @@ async def music_set_logo(req):
             data += more
         if len(data) > 10 << 20:
             raise c.Invalid("The picture is too large (10 MB at most)")
-    return ok(await A.ask_media("POST", "/stations/logo", params={k: req.query[k] for k in ("url", "from") if k in req.query}, data=data))
+    return data
 
 
 @routes.get("/api/music/{what:options|album|albums}")

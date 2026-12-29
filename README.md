@@ -54,6 +54,8 @@ The player shows the artist, title and cover of the current song, as far as the 
 
 The **Files** tab shows the albums of all your disks and your share together, sorted by artist. Every folder with music is an album, however deep it is; the folder above it is taken as the artist, as in `Artist/Album`. A disk or share is scanned in the background the first time you connect it. AirSleeve remembers the albums and covers, also when you take the disk out or restart. After you add or change music, press **Scan for changes**; covers are only read again for folders that changed.
 
+To use your own cover, open the album on a computer or phone and press **Choose a cover**. It is kept on the SD card, because disks and shares are read-only, and it stays after a new scan. **Remove my cover** brings back the cover from the files.
+
 The cover is `cover`, `folder`, `front` or `albumart` (JPEG or PNG) in the folder, or the one inside the first song. Choose an album to see its songs. Choosing a song plays the rest of the album after it. Under **Folders** you can also browse the disk itself; in a folder that contains other folders, **Play all** and **Shuffle** play everything below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
 
 Everything is converted to 44.1 kHz and 16 bit, which is what classic AirPlay carries. Files with a higher resolution do play, but not at that resolution.
@@ -69,6 +71,8 @@ The player shows the format of what is playing:
 
 Upload an impulse response (WAV, FLAC or AIFF) in the **Sound** tab. Its sample rate must match that of the output. AirPlay uses 44.1 and 48 kHz, so upload a file for each, or fix the output at one sample rate.
 
+Only one filter works at a time, so you can choose one for each sample rate. For a separate correction of left and right, use one stereo file. To combine corrections, merge them into one file first, for example in REW.
+
 ## Updating
 
 Go to **Settings > Updates** and press **Check for updates**, then the update button. Only the parts with a new version are updated, in this order, with a progress bar and the last lines of output:
@@ -82,8 +86,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.2.tar.gz | tar xz
-sudo airsleeve-0.2.2/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.3.tar.gz | tar xz
+sudo airsleeve-0.2.3/install.sh
 ```
 
 ## SD card writes
@@ -91,7 +95,7 @@ sudo airsleeve-0.2.2/install.sh
 - Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
 - Automatic apt jobs are off, so **you install security updates yourself** under **Settings > Updates**.
-- Settings, radio stations and their logos are only written when you change something. Music is never copied to the card.
+- Settings, radio stations and their logos, and your own covers are only written when you change something. Music is never copied to the card.
 - The list of albums and a small copy of each cover (about 20 kB) are written when a scan finds something new.
 - Updates are the exception: building shairport-sync temporarily writes about 1 GB to the card.
 
@@ -114,14 +118,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.2.2.img.xz image/
+build/vm.sh pull out/airsleeve-0.2.3.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.2.2.img.xz
+python3 build/make-manifest.py image/airsleeve-0.2.3.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to make the bookmark icons and start screen again.

@@ -84,6 +84,17 @@ class Media(unittest.TestCase):
         os.unlink(f.name)
         self.assertRaises(OSError, lambda: list(scan.folders(T + "/music/usb/gone")))
 
+    def test_own_cover(self):
+        media.OWN = T + "/own"
+        o = media.Own()
+        before = o.version()
+        o.set("usb/A/B", b"picture")
+        self.assertEqual((o.read("usb/A/B"), o.read("usb/A/C")), (b"picture", None))
+        self.assertNotEqual(o.version(), before)
+        self.assertTrue(media.Own().stamp("usb/A/B"))       # also after a restart
+        o.set("usb/A/B", None)
+        self.assertEqual((o.read("usb/A/B"), media.Own().stamp("usb/A/B")), (None, 0))
+
     def test_song(self):
         self.assertEqual(media.song("Heart - Barracuda"), ("Heart", "Barracuda"))
         self.assertEqual(media.song("The news"), ("", "The news"))

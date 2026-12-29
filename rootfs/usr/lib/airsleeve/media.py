@@ -12,6 +12,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, web
 log = logging.getLogger("media")
 RUN = os.environ.get("AIRSLEEVE_MEDIA", "/run/airsleeve-media")
 ROOT = os.path.realpath(os.environ.get("AIRSLEEVE_MUSIC", "/run/airsleeve-music"))
+OWN = f"{c.STATE}/covers"              # covers the user uploaded, by folder; a scan never touches them
 LIBRARY = f"{c.STATE}/library"          # albums and covers, see scan.py
 STATIONS, LOGOS, OPTIONS = f"{c.STATE}/radio.json", f"{c.STATE}/logos", f"{c.STATE}/music.json"
 SECOND = raop.RATE * 4                       # bytes of PCM
@@ -399,7 +400,7 @@ class Player:
             self.touch()
             self.info = await tags(path) or self.info
             self.touch()
-            data = await cover(path)
+            data = own.read(folder_of(path)) or await cover(path)
         if data and picture(data):
             self.art = (f"m{time.time_ns():x}", data)
             self.touch()
@@ -713,10 +714,12 @@ async def find_cover(artist, title):
     return covers[key]
 
 
+KINDS = b"\xff\xd8", b"\x89PNG", b"GIF8", b"RIFF"
+
+
 async def to_logo(data):
     """Any picture as a JPEG of at most 400 pixels, on white if it is transparent. None if it is not a picture."""
-    kinds = (b"\xff\xd8", b"\x89PNG", b"GIF8", b"RIFF", b"\0\0\1\0")
-    if not data or not data.startswith(kinds):
+    if not data or not data.startswith((*KINDS, b"\0\0\1\0")):
         return None
     return await out_of("ffmpeg", "-v", "quiet", "-protocol_whitelist", "pipe", *(["-f", "ico"] if data[:4] == b"\0\0\1\0" else []), "-i", "pipe:0", "-filter_complex",
                         "[0:v:0]scale='min(400,iw)':'min(400,ih)':force_original_aspect_ratio=decrease,format=rgba,split[a][b];"
@@ -959,7 +962,7 @@ async def browse(req):
     path = req.query.get("path", "")
     if not path:
         return web.json_response({"places": places()})
-    return web.json_response(await disk(listing, path))
+    return web.json_response({**await disk(listing, path), "own": bool(own.stamp(path)), "covers": own.version()})
 
 
 @routes.get("/stations")
@@ -1054,17 +1057,39 @@ def first_song(rel, depth=2):
 @routes.get("/cover")
 async def folder_cover(req):
     rel = req.query["path"]
+    if data := own.read(rel):
+        return web.Response(body=data, content_type="image/jpeg")
     size = 800 if req.query.get("big") else 320
     if (rel, size) not in small:
         async with busy:
             song_file = await disk(first_song, rel)
-            data = await cover(song_file) if song_file else None
+            data = (own.read(folder_of(song_file)) or await cover(song_file)) if song_file else None
             small[rel, size] = data and picture(data) and await square(data, size)
         while len(small) > 200:
             small.popitem(last=False)
     if not small[rel, size]:
         raise web.HTTPNotFound()
     return web.Response(body=small[rel, size], content_type="image/jpeg")
+
+
+@routes.post("/cover")
+async def set_cover(req):
+    """The picture as body. No body: back to the cover of the files."""
+    rel, data = req.query["path"], await req.read()
+    if not (await disk(listing, rel))["files"]:
+        raise c.Invalid("There is no music in this folder")
+    if data:
+        data = data.startswith(KINDS) and await square(data, 800)
+        if not data:
+            raise c.Invalid("This is not a picture that can be used. Choose a JPEG, PNG, GIF or WebP file.")
+    own.set(rel, data)
+    small.clear()
+    path = player.view().get("path")
+    if player.kind == "files" and path and os.path.dirname(path) == rel:
+        art = data or await cover(inside(path))
+        player.art = (f"m{time.time_ns():x}", art) if art and picture(art) else None
+    index.changed()
+    return web.json_response({"ok": True})
 
 
 @routes.get("/album")
@@ -1119,6 +1144,55 @@ def identity(place):
     return str(os.statvfs(inside(place)).f_blocks)
 
 
+def folder_of(path):
+    return os.path.relpath(os.path.dirname(path), ROOT)
+
+
+class Own:
+    """Covers the user chose. The disks are read-only, so these are on the SD card."""
+
+    def __init__(self):
+        try:
+            self.stamps = {f[:-4]: os.stat(f"{OWN}/{f}").st_mtime_ns // 10**6 for f in os.listdir(OWN) if f.endswith(".jpg")}
+        except OSError:
+            self.stamps = {}
+
+    @staticmethod
+    def key(rel):
+        return hashlib.sha1(rel.encode("utf-8", "replace")).hexdigest()[:20]
+
+    def stamp(self, rel):
+        return self.stamps.get(self.key(rel), 0)
+
+    def version(self):
+        """Different after every change, so that browsers get the new pictures."""
+        return f"{len(self.stamps)}-{max(self.stamps.values(), default=0)}"
+
+    def read(self, rel):
+        if self.stamp(rel):
+            try:
+                with open(f"{OWN}/{self.key(rel)}.jpg", "rb") as f:
+                    return f.read()
+            except OSError:
+                pass
+
+    def set(self, rel, data):
+        p = f"{OWN}/{self.key(rel)}.jpg"
+        if data:
+            os.makedirs(OWN, exist_ok=True)
+            with open(p + ".new", "wb") as f:
+                f.write(data)
+            os.replace(p + ".new", p)
+            self.stamps[self.key(rel)] = time.time_ns() // 10**6
+        else:
+            if os.path.exists(p):
+                os.unlink(p)
+            self.stamps.pop(self.key(rel), None)
+
+
+own = Own()
+
+
 class Index:
     """The albums on the connected disks and the share. They are remembered on the SD card; scan.py only runs for
     a disk that is new, when a scan was cut off, or when the user asks for it."""
@@ -1134,7 +1208,7 @@ class Index:
             if self.sorted[0] != self.version:
                 every = [a for d in self.found.values() for a in d["albums"]]
                 every.sort(key=lambda a: (natural(a["artist"] or a["name"]), natural(a["name"])))
-                self.sorted = self.version, [{**{k: a[k] for k in ("path", "name", "artist")}, "cover": a["cover"] and a["id"]} for a in every]
+                self.sorted = self.version, [{**{k: a[k] for k in ("path", "name", "artist")}, "cover": a["cover"] and a["id"], "own": own.stamp(a["path"])} for a in every]
             out["albums"] = self.sorted[1]
         return out
 
