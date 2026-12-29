@@ -52,7 +52,7 @@ The player shows the artist, title and cover of the current song, as far as the 
   <img src="docs/album.png" width="24%" alt="An album with its cover and songs">
 </p>
 
-The **Files** tab shows the albums of all your disks and your share together, sorted by artist. Every folder with music is an album, however deep it is; the folder above it is taken as the artist, as in `Artist/Album`. New music on a connected disk or share is found within ten minutes when you open the tab, or at once with **Look for new music**.
+The **Files** tab shows the albums of all your disks and your share together, sorted by artist. Every folder with music is an album, however deep it is; the folder above it is taken as the artist, as in `Artist/Album`. A disk or share is scanned in the background the first time you connect it. AirSleeve remembers the albums and covers, also when you take the disk out or restart. After you add or change music, press **Scan for changes**; covers are only read again for folders that changed.
 
 The cover is `cover`, `folder`, `front` or `albumart` (JPEG or PNG) in the folder, or the one inside the first song. Choose an album to see its songs. Choosing a song plays the rest of the album after it. Under **Folders** you can also browse the disk itself; in a folder that contains other folders, **Play all** and **Shuffle** play everything below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
 
@@ -82,8 +82,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.1.tar.gz | tar xz
-sudo airsleeve-0.2.1/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.2.tar.gz | tar xz
+sudo airsleeve-0.2.2/install.sh
 ```
 
 ## SD card writes
@@ -91,7 +91,8 @@ sudo airsleeve-0.2.1/install.sh
 - Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
 - Automatic apt jobs are off, so **you install security updates yourself** under **Settings > Updates**.
-- Settings, radio stations and their logos are only written when you change something. Music and covers are never copied to the card.
+- Settings, radio stations and their logos are only written when you change something. Music is never copied to the card.
+- The list of albums and a small copy of each cover (about 20 kB) are written when a scan finds something new.
 - Updates are the exception: building shairport-sync temporarily writes about 1 GB to the card.
 
 The system is writable, so shut it down from the GUI rather than pulling the plug.
@@ -135,6 +136,7 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `rootfs/usr/lib/airsleeve/server.py` | Web API and D-Bus link to shairport-sync |
 | `rootfs/usr/lib/airsleeve/helper` | The only part of the GUI that runs as root, with a fixed set of commands |
 | `rootfs/usr/lib/airsleeve/media.py` | Plays radio and files, as a service of its own |
+| `rootfs/usr/lib/airsleeve/scan.py` | Finds and remembers albums and covers, as a process of its own |
 | `rootfs/usr/lib/airsleeve/raop.py` | AirPlay sender that brings this sound to shairport-sync |
 | `rootfs/usr/lib/airsleeve/usb` | Mounts USB disks read-only |
 | `rootfs/usr/lib/airsleeve/update` | Updates Raspberry Pi OS, AirSleeve and shairport-sync |

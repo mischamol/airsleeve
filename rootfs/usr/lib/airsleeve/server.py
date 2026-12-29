@@ -580,6 +580,11 @@ async def music_get(req):
     return ok(await A.ask_media("GET", "/" + req.match_info["what"], params=dict(req.query)))
 
 
+@routes.post("/api/music/albums/scan")
+async def music_scan(req):
+    return ok(await A.ask_media("POST", "/albums/scan"))
+
+
 @routes.post("/api/music/options")
 async def music_options(req):
     return ok(await A.ask_media("POST", "/options", json=await body(req)))
@@ -587,6 +592,11 @@ async def music_options(req):
 
 @routes.get("/api/music/{what:cover|logo}")
 async def music_picture(req):
+    if req.match_info["what"] == "cover" and "id" in req.query:     # of an album; does not have to wait for anything
+        p = f"{c.STATE}/library/covers/{re.sub(r'[^0-9a-f]', '', req.query['id'])}.jpg"
+        if not os.path.exists(p):
+            raise web.HTTPNotFound()
+        return web.FileResponse(p, headers={"Cache-Control": "max-age=31536000, immutable"})
     logo = req.match_info["what"] == "logo"
     data = await A.ask_media("GET", "/stations/logo/" + re.sub(r"[^0-9a-f]", "", req.query.get("id", "")) if logo else "/cover", params={} if logo else dict(req.query))
     return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
@@ -912,6 +922,11 @@ async def get_update(req):
         for s in st["steps"]:
             if s["state"] == "running":
                 s.update(state="failed", text="This step was interrupted.")
+    if not st.get("log"):       # the last update stays readable, also after a check or a restart
+        try:
+            st.update(json.loads(c._read("/var/lib/airsleeve-update/last.json")))
+        except ValueError:
+            pass
     return ok({**st, "needs": [k for k, v in A.pending().items() if v]})
 
 

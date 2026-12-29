@@ -12,6 +12,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, web
 log = logging.getLogger("media")
 RUN = os.environ.get("AIRSLEEVE_MEDIA", "/run/airsleeve-media")
 ROOT = os.path.realpath(os.environ.get("AIRSLEEVE_MUSIC", "/run/airsleeve-music"))
+LIBRARY = f"{c.STATE}/library"          # albums and covers, see scan.py
 STATIONS, LOGOS, OPTIONS = f"{c.STATE}/radio.json", f"{c.STATE}/logos", f"{c.STATE}/music.json"
 SECOND = raop.RATE * 4                       # bytes of PCM
 AUDIO = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff", ".wma", ".ape", ".wv", ".dsf", ".dff", ".mpc"}
@@ -1030,7 +1031,13 @@ async def set_options(req):
     return web.json_response(options)
 
 
-# Covers of folders, small and only in RAM
+async def square(data, size):
+    return await out_of("ffmpeg", "-v", "quiet", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-vf",
+                        f"scale={size}:{size}:force_original_aspect_ratio=increase,crop={size}:{size},format=yuvj420p",
+                        "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-", data=data)
+
+
+# Covers while browsing folders, and large ones; only in RAM
 small, busy = OrderedDict(), asyncio.Semaphore(2)
 
 
@@ -1052,10 +1059,8 @@ async def folder_cover(req):
         async with busy:
             song_file = await disk(first_song, rel)
             data = await cover(song_file) if song_file else None
-            small[rel, size] = data and picture(data) and await out_of(
-                "ffmpeg", "-v", "quiet", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-vf", f"scale={size}:{size}:force_original_aspect_ratio=increase,crop={size}:{size},format=yuvj420p",
-                "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-", data=data)
-        while len(small) > 800:
+            small[rel, size] = data and picture(data) and await square(data, size)
+        while len(small) > 200:
             small.popitem(last=False)
     if not small[rel, size]:
         raise web.HTTPNotFound()
@@ -1093,56 +1098,108 @@ def split_name(parts):
     return (name, artist) if dash else (parts[0], "")
 
 
+def library_file(place):
+    return f"{LIBRARY}/{hashlib.sha1(place.encode()).hexdigest()[:16]}.json"
+
+
+def read_library(place):
+    """What scan.py remembered of this disk or share."""
+    try:
+        d = json.loads(c._read(library_file(place)))
+        return d if isinstance(d["albums"], list) else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def identity(place):
+    """Tells disks with the same name apart, and shares."""
+    if place == "nas":
+        with open("/proc/self/mounts") as f:
+            return next((l.split()[0] for l in f if l.split()[1] == f"{ROOT}/nas"), "")
+    return str(os.statvfs(inside(place)).f_blocks)
+
+
 class Index:
-    """Every folder with music on the disks and the share. Only in RAM; made again when a disk is connected."""
+    """The albums on the connected disks and the share. They are remembered on the SD card; scan.py only runs for
+    a disk that is new, when a scan was cut off, or when the user asks for it."""
 
     def __init__(self):
-        self.version, self.found, self.read, self.task, self.at = 0, {}, set(), None, 0.0     # albums and finished scans, by place
+        self.version, self.found, self.want, self.task, self.sorted = 0, {}, [], None, (None, [])
+        self.state, self.shown, self.problem = {}, 0.0, ""
 
-    def view(self):
-        out = [a for p in player.sources for a in self.found.get(p["path"], [])]
-        out.sort(key=lambda a: (natural(a["artist"] or a["name"]), natural(a["name"])))
-        return {"albums": out[:10000], "scanning": bool(self.task and not self.task.done())}
+    def view(self, brief=False):
+        out = {"scanning": bool(self.task and not self.task.done()), **self.state, "problem": self.problem,
+               "at": min((d["at"] for d in self.found.values()), default=0)}
+        if not brief:
+            if self.sorted[0] != self.version:
+                every = [a for d in self.found.values() for a in d["albums"]]
+                every.sort(key=lambda a: (natural(a["artist"] or a["name"]), natural(a["name"])))
+                self.sorted = self.version, [{**{k: a[k] for k in ("path", "name", "artist")}, "cover": a["cover"] and a["id"]} for a in every]
+            out["albums"] = self.sorted[1]
+        return out
 
     def changed(self):
         self.version += 1
+        self.shown = time.monotonic()
         player.touch()
 
-    def scan(self, again=False):
-        """Reads new places, or all of them."""
-        if self.task and not self.task.done():
-            return
-        if again:
-            self.read.clear()
-        self.task = asyncio.create_task(self._scan())
-
-    async def _scan(self):
-        self.at = time.monotonic()
-        while new := [p for p in player.sources if p["path"] not in self.read]:
-            place = new[0]
-            self.read.add(place["path"])
-            try:
-                await asyncio.to_thread(self._walk, place, asyncio.get_running_loop())
-            except (OSError, c.Invalid) as e:
-                log.info("%s: %s", place["path"], e)
-        now = {p["path"] for p in player.sources}
+    async def follow(self):
+        """After disks were connected or taken out."""
+        now = [p["path"] for p in player.sources]
         self.found = {k: v for k, v in self.found.items() if k in now}
-        self.read &= now
+        for p in now:
+            if p not in self.found:
+                d = await asyncio.to_thread(read_library, p)
+                try:
+                    same = d and d["id"] == await disk(identity, p)
+                except c.Invalid:
+                    same = d
+                if same:
+                    self.found[p] = d
+                if not same or not d["complete"]:
+                    self.scan([p])
+        self.changed()
+
+    def scan(self, which):
+        self.want += [p for p in which if p not in self.want]
+        if self.want and (not self.task or self.task.done()):
+            self.problem = ""
+            self.task = asyncio.create_task(self._run())
+
+    async def _run(self):
+        while self.want:
+            path = self.want.pop(0)
+            place = next((p for p in player.sources if p["path"] == path), None)
+            if place:
+                self.state = {"place": place["name"], "count": 0, "done": 0, "total": 0}
+                try:
+                    if not await self._scan(path, place["name"]):
+                        self.problem = f"Scanning {place['name']} did not finish. Your earlier albums were kept."
+                except (OSError, c.Invalid) as e:
+                    log.warning("scan: %s", e)
+        self.state = {}
         asyncio.get_running_loop().call_soon(self.changed)
 
-    def _walk(self, place, loop):
-        rel, out, shown = place["path"], [], time.monotonic()
-        root, first = inside(rel), rel not in self.found
-        for d, dirs, files in os.walk(root):
-            dirs[:] = [x for x in dirs if not x.startswith((".", "$", "@")) and x != "System Volume Information"]
-            if any(map(is_audio, files)):
-                sub = os.path.relpath(d, root)
-                name, artist = (place["name"], "") if sub == "." else split_name(sub.split("/"))
-                out.append({"path": rel if sub == "." else f"{rel}/{sub}", "name": name, "artist": artist})
-            if first and time.monotonic() - shown > 2:      # a large share takes a while: show what is there
-                shown, self.found[rel] = time.monotonic(), list(out)
-                loop.call_soon_threadsafe(self.changed)
-        self.found[rel] = out
+    async def _scan(self, path, name):
+        p = await asyncio.create_subprocess_exec("ionice", "-c", "3", f"{c.LIB}/scan.py", path, name, await disk(identity, path),
+                                                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE)
+        albums = {}
+        async for line in p.stdout:
+            m = json.loads(line)
+            if "albums" in m:
+                self.state["count"] = m["albums"]
+            elif "saved" in m:
+                if d := await asyncio.to_thread(read_library, path):
+                    self.found[path], albums = d, {a["id"]: a for a in d["albums"]}
+                    self.state["count"] = len(albums)
+                    self.changed()
+            elif "done" in m:
+                self.state.update(done=m["done"], total=m["total"])
+                if m["id"] in albums:
+                    albums[m["id"]]["cover"] = m["cover"]
+                if time.monotonic() - self.shown > 6:
+                    self.changed()
+        return await p.wait() == 0
 
 
 index = Index()
@@ -1150,9 +1207,13 @@ index = Index()
 
 @routes.get("/albums")
 async def get_albums(req):
-    if req.query.get("again") or time.monotonic() - index.at > 600:
-        index.scan(True)
-    return web.json_response(index.view())
+    return web.json_response(index.view(bool(req.query.get("status"))))
+
+
+@routes.post("/albums/scan")
+async def scan_albums(req):
+    index.scan([p["path"] for p in player.sources])
+    return web.json_response(index.view(True))
 
 
 @routes.get("/search")
@@ -1165,7 +1226,7 @@ async def find(req):
 
 async def watch():
     """Follows disks, and restarts with new code after an update once nothing is playing."""
-    stamp = lambda: [os.stat(f"{c.LIB}/{f}").st_mtime_ns for f in ("media.py", "raop.py", "common.py")]
+    stamp = lambda: [os.stat(f"{c.LIB}/{f}").st_mtime_ns for f in ("media.py", "raop.py", "common.py", "scan.py")]
     began = stamp()
     while True:
         await asyncio.sleep(3)
@@ -1173,8 +1234,7 @@ async def watch():
         if now != player.sources:
             player.sources = now
             small.clear(), albums.clear()      # another disk may have the same name
-            index.read &= {p["path"] for p in now}
-            index.scan()
+            background(index.follow())
             player.touch()
         if not player.kind and stamp() != began:
             log.info("updated, restarting")
@@ -1191,7 +1251,7 @@ async def start(app):
     except ValueError:
         pass
     background(stations.fetch_logos())
-    index.scan()
+    background(index.follow())
     app["watch"] = asyncio.create_task(watch())
 
 

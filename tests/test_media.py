@@ -3,7 +3,7 @@ import asyncio, base64, os, sys, tempfile, unittest
 T = os.path.realpath(tempfile.mkdtemp()); os.environ.update(AIRSLEEVE_STATE=T, AIRSLEEVE_RUN=T, AIRSLEEVE_MUSIC=T + "/music")
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv.pop(1) if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "../rootfs/usr/lib/airsleeve"))
-import common as c, media, raop, server, splash
+import common as c, media, raop, scan, server, splash
 
 
 class Media(unittest.TestCase):
@@ -75,10 +75,14 @@ class Media(unittest.TestCase):
         self.assertEqual(media.split_name(["Rock", "Heart", "Greatest Hits", "CD 2"]), ("Greatest Hits (CD 2)", "Heart"))
         self.assertEqual(media.split_name(["Heart - Little Queen"]), ("Little Queen", "Heart"))
         self.assertEqual(media.split_name(["Disc 1"]), ("Disc 1", ""))
-        i = media.Index()
-        i.found["nas"] = []     # known already, so nothing to report halfway
-        i._walk({"path": "nas", "name": "Share"}, None)
-        self.assertEqual(sorted(a["path"] for a in i.found["nas"]), ["nas", "nas/B"])
+        found = {rel: (song, sig) for rel, song, sig in scan.folders(T + "/music/nas")}
+        self.assertEqual({k: v[0] for k, v in found.items()}, {"": "2.flac", "B": "1.ogg"})
+        with open(T + "/music/nas/B/cover.jpg", "w") as f:
+            f.write("x")
+        again = {rel: sig for rel, song, sig in scan.folders(T + "/music/nas")}
+        self.assertEqual((again[""] == found[""][1], again["B"] == found["B"][1]), (True, False))
+        os.unlink(f.name)
+        self.assertRaises(OSError, lambda: list(scan.folders(T + "/music/usb/gone")))
 
     def test_song(self):
         self.assertEqual(media.song("Heart - Barracuda"), ("Heart", "Barracuda"))

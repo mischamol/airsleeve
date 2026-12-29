@@ -299,6 +299,16 @@ function draggable(grid, done) {
   });
 }
 let arranging = false, stationUrl = "";
+const when = (s) => new Date(s * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+let scan = null;
+const scanText = () => scan.total ? `${scan.place}: cover ${scan.done} of ${scan.total}` : `${scan.place || "Looking for music"}: ${scan.count || 0} albums`;
+setInterval(async () => {
+  if (tab !== "files" || !scan?.scanning || document.hidden) return;
+  try {
+    const s = await api("music/albums?status=1"); scan = { ...scan, ...s };
+    if (!s.scanning && !editing()) await render(); else if ($("#count")) $("#count").textContent = scanText();
+  } catch { /* the service is restarting */ }
+}, 1000);
 let fromList = false, wanted = "", listTop = 0;
 const openFolder = (p, list = false) => { const y = tab === "files" ? $("#main").scrollTop : listTop; fromList = list; folder = p; $("#main").dataset.tab = ""; if (tab === "files/folder") render(); else go("files/folder"); listTop = y; };
 const pages = {
@@ -322,23 +332,24 @@ const pages = {
   // Every album on the disks and the share, sorted by artist.
   async files() {
     const [b, all] = await Promise.all([api("music/browse"), api("music/albums").catch(() => null)]);
-    const list = all ? all.albums : [], url = (p) => "/api/music/cover?path=" + encodeURIComponent(p), count = h("span", { class: "note" });
-    const tiles = list.map((a) => [`${a.artist} ${a.name}`.toLowerCase(), tile(picture(url(a.path), a.name, "note"), a.name, a.artist, () => openFolder(a.path, true), P.kind === "files" && P.path?.slice(0, P.path.lastIndexOf("/")) === a.path)]);
+    const list = all ? all.albums : [], url = (a) => a.cover === undefined ? "/api/music/cover?path=" + encodeURIComponent(a.path) : a.cover ? "/api/music/cover?id=" + a.cover : null, count = h("span", { class: "note", id: "count" });
+    scan = all;
+    const tiles = list.map((a) => [`${a.artist} ${a.name}`.toLowerCase(), tile(picture(url(a), a.name, "note"), a.name, a.artist, () => openFolder(a.path, true), P.kind === "files" && P.path?.slice(0, P.path.lastIndexOf("/")) === a.path)]);
     const filter = () => {
       const w = wanted.toLowerCase().split(/\s+/).filter(Boolean); let n = 0;
       for (const [text, t] of tiles) { t.hidden = !w.every((x) => text.includes(x)); n += !t.hidden; }
-      count.textContent = all?.scanning ? `Looking for music… ${list.length} albums` : w.length ? `${n} of ${list.length} albums` : `${list.length} album${list.length === 1 ? "" : "s"}`;
+      count.textContent = all?.scanning ? scanText() : w.length ? `${n} of ${list.length} albums` : `${list.length} album${list.length === 1 ? "" : "s"}` + (all?.at ? `, scanned ${when(all.at)}` : "");
     };
     const q = h("input", { type: "search", "aria-label": "Search albums", placeholder: "Search album or artist", value: wanted, autocomplete: "off", maxLength: 60, oninput: (e) => { wanted = e.target.value; filter(); } });
     filter();
     return [b.problem ? h("p", { class: "note" }, b.problem) : null, all ? null : h("p", { class: "note" }, "An update is installed. Your albums show here once the music has stopped."),
-      b.places.length && all ? h("div", { class: "bar2" }, list.length > 12 ? q : null, count) : null,
-      list.length ? h("div", { class: "grid" }, tiles.map((t) => t[1])) : null,
+      b.places.length && all ? h("div", { class: "bar2" }, list.length > 12 ? q : null, count, h("button", { id: "scan", disabled: !!all.scanning, onclick: act(async () => { await api("music/albums/scan", "POST", {}); await render(); }) }, all.scanning ? "Scanning…" : "Scan for changes")) : null,
+      all?.problem ? h("p", { class: "note" }, all.problem) : null,
+      list.length ? h("div", { class: "grid" + (list.length > 150 ? " many" : "") }, tiles.map((t) => t[1])) : null,
       all && b.places.length && !list.length && !all.scanning ? h("p", { class: "note" }, "There is no music on the connected disk or share.") : null,
       card("Folders", b.places.map((p) => entry(p.kind === "usb" ? "disk" : "network", p.name, p.kind === "usb" ? "USB" : b.nas, () => openFolder(p.path))),
         b.places.length || b.problem ? null : h("p", { class: "note" }, "Connect a USB disk, or add a network share. Your albums then show here."),
-        h("div", { class: "btns" }, button(b.nas ? "Share settings" : "Add a network share", () => go("settings/share")),
-          b.places.length && all ? button("Look for new music", async () => { await api("music/albums?again=1"); await render(); }) : null))];
+        h("div", { class: "btns" }, button(b.nas ? "Share settings" : "Add a network share", () => go("settings/share"))))];
   },
   async "radio/station"() {
     const st = await api("music/stations"), i = st.findIndex((x) => x.url === stationUrl), s = st[i];
@@ -463,7 +474,7 @@ const pages = {
         h("span", {}, s.state === "running" && u.state === "running" ? Math.round((s.progress || 0) * 100) + "%" : { running: "Busy", available: "New", current: "Up to date", done: "Updated", failed: "Failed" }[s.state] || "")))),
       h("div", { class: "btns" }, busy ? h("button", { disabled: true }, u.state === "checking" ? "Checking…" : "Updating…")
         : found ? [button(found === 1 ? "Update " + u.steps.find((s) => s.available).name : `Install ${found} updates`, () => update(u), "primary"), button("Check again", () => startUpdate("check"))] : button("Check for updates", () => startUpdate("check"), "primary"))),
-      u.log?.length && (busy || u.state === "done" || u.state === "failed") ? card("Output", Object.assign(h("pre", { class: "term", "aria-label": "Last lines of the update" }, u.log.slice(-14).join("\n")))) : null,
+      u.log?.length && u.state !== "checking" ? card(busy || !u.log_at ? "Output" : `Output of the last update, ${when(u.log_at)}`, term(busy ? u.log.slice(-14) : u.log)) : null,
       h("p", { class: "note" }, "Only parts with a new version are updated, in this order. Building shairport-sync can take a long time. Music keeps playing, and nothing restarts until you choose to.")];
   },
   async "settings/status"() {
@@ -495,6 +506,11 @@ function mixerRow(cardId, m) {
     "switch" in m ? h("input", { type: "checkbox", class: "switch", role: "switch", "aria-label": m.name, checked: m.switch, onchange: (e) => set("switch", e.target.checked) }) : null));
 }
 const working = (u) => u.state === "checking" || u.state === "running";
+function term(lines) {
+  const e = h("pre", { class: "term", tabindex: "0", "aria-label": "Output of the update" }, lines.join("\n"));
+  setTimeout(() => { e.scrollTop = e.scrollHeight; });
+  return e;
+}
 async function startUpdate(mode) { await api("update/" + mode, "POST", {}); sessionStorage.updating = "1"; await render(); }
 async function update(u) {
   const list = u.steps.filter((s) => s.available).map((s) => s.name).join(", ");

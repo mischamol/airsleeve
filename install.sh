@@ -14,7 +14,7 @@ if [ ${#NEED[@]} -gt 0 ]; then
   apt-get "${O[@]}" update; apt-get "${O[@]}" install -y --no-install-recommends "${NEED[@]}" >/dev/null; apt-get clean
 fi
 rsync -rl --chmod=D755,F644 rootfs/ /
-chmod 755 /usr/lib/airsleeve/{genconf,helper,kiosk,server.py,compile,build-shairport,update,media.py,usb,splash.py}; chmod 440 /etc/sudoers.d/airsleeve
+chmod 755 /usr/lib/airsleeve/{genconf,helper,kiosk,server.py,compile,build-shairport,update,media.py,usb,splash.py,scan.py}; chmod 440 /etc/sudoers.d/airsleeve
 rm -f /usr/lib/airsleeve/update-shairport /etc/systemd/system/airsleeve-update.service  # from 0.1.1
 echo "AirSleeve $IMAGE_VERSION" > /etc/airsleeve-release
 systemctl daemon-reload; systemd-tmpfiles --create /etc/tmpfiles.d/airsleeve.conf || true; udevadm control --reload

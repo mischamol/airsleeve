@@ -42,8 +42,8 @@ last_saved = 0.0
 def tail(line):
     """Keeps the last lines for the GUI."""
     line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f]", "", line.split("\r")[-1]).rstrip()
-    if line:
-        status["log"] = [*status.get("log", []), line[:300]][-60:]
+    if line and status["state"] == "running":       # not while checking
+        status["log"] = [*status.get("log", []), line[:300]][-200:]
 
 
 def saved_lately():
@@ -320,6 +320,11 @@ def main(mode):
     shutil.rmtree(f"{RUN}/lists", ignore_errors=True)
     status["state"] = "failed" if any(s["state"] == "failed" for s in status["steps"]) else "checked" if mode == "check" else "done"
     save()
+    if status.get("log"):       # /run is empty after a restart
+        os.makedirs(KEEP, exist_ok=True)
+        with open(f"{KEEP}/last.new", "w") as f:
+            json.dump({"log": status["log"], "log_at": int(time.time())}, f)
+        os.replace(f"{KEEP}/last.new", f"{KEEP}/last.json")
 
 
 if __name__ == "__main__":
