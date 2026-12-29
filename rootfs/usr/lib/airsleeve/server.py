@@ -3,7 +3,7 @@
 import asyncio, base64, fcntl, hashlib, ipaddress, json, logging, os, re, socket, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import common as c
+import backup, common as c
 from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector, web
 from dbus_fast import BusType, Message, MessageType, Variant
 from dbus_fast.aio import MessageBus
@@ -668,7 +668,10 @@ LIVE = {"convolution_enabled": ("ConvolutionEnabled", "b"), "convolution_gain": 
 
 @routes.patch("/api/settings")
 async def patch_settings(req):
-    d = await body(req)
+    return ok(await change(await body(req)))
+
+
+async def change(d):
     async with A.lock:
         new = dict(A.settings)
         for k, v in d.items():
@@ -680,7 +683,7 @@ async def patch_settings(req):
         c.check(new, irs)
         changed = {k for k in new if new[k] != A.settings[k]}
         if not changed:
-            return ok({"needs": [], **A.settings_view()})
+            return {"needs": [], **A.settings_view()}
         c.save(new)
         A.settings = new
         restart = any(not c.BY_KEY[k].get("live") and not c.BY_KEY[k].get("scope") for k in changed)
@@ -701,7 +704,7 @@ async def patch_settings(req):
             A.brightness()
     A.push_settings()
     view = A.settings_view()
-    return ok({"needs": needs(airplay=restart, screen=screen), **view})
+    return {"needs": needs(airplay=restart, screen=screen), **view}
 
 
 def needs(**touched):
@@ -884,6 +887,90 @@ async def del_ir(req):
     except FileNotFoundError:
         pass
     return ok(c.ir_list())
+
+
+# ---- Backup ----
+@routes.get("/api/backup")
+async def get_backup(req):
+    try:
+        nas = json.loads(c._read(NAS))      # has no password
+    except ValueError:
+        nas = None
+    tmp = f"/tmp/airsleeve-{os.urandom(4).hex()}.zip"
+    try:
+        await asyncio.to_thread(backup.write, tmp, {"hat": c.boot_state(c._read(c.BOOT_TXT) + "\n"), "share": nas})
+        r = web.StreamResponse(headers={"Content-Type": "application/zip", "Content-Length": str(os.path.getsize(tmp)), "Cache-Control": "no-store",
+                                        "Content-Disposition": f'attachment; filename="airsleeve-{socket.gethostname()}-{time.strftime("%Y-%m-%d")}.zip"'})
+        await r.prepare(req)
+        with open(tmp, "rb") as f:
+            while d := f.read(1 << 18):
+                await r.write(d)
+        return r
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+@routes.post("/api/backup")
+async def put_backup(req):
+    part = await (await req.multipart()).next()
+    if not part or not part.filename:
+        raise c.Invalid("No file received")
+    tmp, size = f"/tmp/airsleeve-{os.urandom(4).hex()}.zip", 0
+    try:
+        with open(tmp, "wb") as f:
+            while chunk := await part.read_chunk(1 << 16):
+                size += len(chunk)
+                if size > 200 << 20:
+                    raise c.Invalid("This backup is too large")
+                f.write(chunk)
+        about, files = await asyncio.to_thread(backup.read, tmp)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    await A.ask_media("GET", "/options")        # not reachable: stop before anything has changed
+    notes, new = [], backup.settings(about, A.settings)
+    filters = [f for (d, f), data in files.items() if d == "ir" and await asyncio.to_thread(backup.put, d, f, data)]
+    known = {i["name"] for i in c.ir_list()}
+    for f in set(filters) - known:      # not sound
+        os.unlink(c.ir_path(f))
+    new["ir_files"] = [n for n in new["ir_files"] if n in known]
+    if not new["ir_files"]:
+        new["convolution_enabled"] = False
+    done = await change(new)
+    if set(filters) & set(new["ir_files"]):     # a file with the same name but other contents
+        await quiet(A.set_prop(SPS, "ConvolutionImpulseResponseFiles", "s", c.ir_setting(new)))
+    for (d, f), data in files.items():
+        if d != "ir":
+            await asyncio.to_thread(backup.put, d, f, data)
+    await A.ask_media("POST", "/restore", json={"stations": about["stations"], "options": about["options"]})
+    ask = list(done["needs"])
+    hat = about.get("hat")
+    if isinstance(hat, dict) and hat != c.boot_state(c._read(c.BOOT_TXT) + "\n"):
+        try:
+            c.boot_text(hat["hat"], hat["params"], hat["onboard"])
+            await helper("boot-config", hat=hat["hat"], params=hat["params"], onboard=bool(hat["onboard"]))
+            ask += needs(reboot=True)
+        except (c.Invalid, KeyError, TypeError):
+            notes.append("The HAT could not be set. Choose it under Settings > Output.")
+    share = about.get("share")
+    try:
+        now = json.loads(c._read(NAS))
+    except ValueError:
+        now = None
+    if isinstance(share, dict) and share != now:
+        where = f"{share.get('server')}/{share.get('share')}"
+        if share.get("user") or now:
+            notes.append(f"Network share {where}: connect it again under Settings > Network share{', with its password' if share.get('user') else ''}.")
+        else:
+            try:
+                await helper("nas-save", **{k: str(share.get(k) or "") for k in ("server", "share", "user")}, password="")
+            except c.Invalid as e:
+                notes.append(f"Network share {where}: {e}")
+    if not A.settings["password"]:
+        notes.append("If you used an AirPlay password, set it again under Settings > AirPlay.")
+    A.push_settings()
+    return ok({"needs": ask, "notes": notes})
 
 
 # ---- System ----

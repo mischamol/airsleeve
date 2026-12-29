@@ -86,9 +86,15 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.3.tar.gz | tar xz
-sudo airsleeve-0.2.3/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.4.tar.gz | tar xz
+sudo airsleeve-0.2.4/install.sh
 ```
+
+## Backup
+
+**Settings > Backup** downloads one file with your settings, HAT, radio stations and their order, logos, your own covers and convolution filters. On the same page you put it back, for example on a new SD card. Settings and stations are then replaced; covers, logos and filters are added to the ones you have.
+
+Not in the backup: passwords, wifi, the hostname, the levels of the DAC, and your music. The list of albums is made again by scanning.
 
 ## SD card writes
 
@@ -118,14 +124,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.2.3.img.xz image/
+build/vm.sh pull out/airsleeve-0.2.4.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.2.3.img.xz
+python3 build/make-manifest.py image/airsleeve-0.2.4.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to make the bookmark icons and start screen again.
@@ -140,6 +146,7 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `rootfs/usr/lib/airsleeve/server.py` | Web API and D-Bus link to shairport-sync |
 | `rootfs/usr/lib/airsleeve/helper` | The only part of the GUI that runs as root, with a fixed set of commands |
 | `rootfs/usr/lib/airsleeve/media.py` | Plays radio and files, as a service of its own |
+| `rootfs/usr/lib/airsleeve/backup.py` | Makes and checks the backup file |
 | `rootfs/usr/lib/airsleeve/scan.py` | Finds and remembers albums and covers, as a process of its own |
 | `rootfs/usr/lib/airsleeve/raop.py` | AirPlay sender that brings this sound to shairport-sync |
 | `rootfs/usr/lib/airsleeve/usb` | Mounts USB disks read-only |

@@ -31,6 +31,7 @@ const ICONS = {
   music: ["M4 5v14M8.500 5v14M12.500 5.800l3-.8 4.500 13.500-3 1z"],
   radio: ["M5 9h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM7 9l10-5M11 14.500a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM14 13h3M14 16h3"],
   folder: ["M4 6h5l2 2.500h8a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"],
+  backup: ["M4 4h16v5H4zM6 9v11h12V9M12 12v5M9.500 14.500L12 17l2.500-2.500"],
   disk: ["M8 3h8v6H8zM6 9h12v9a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3zM11 6h.01M13.500 6h.01"],
   star: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z"], starred: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z", 1],
   move: ["M12 3.500v17M3.500 12h17M9.500 6 12 3.500 14.500 6M9.500 18l2.500 2.500 2.500-2.500M6 9.500 3.500 12 6 14.500M18 9.500l2.500 2.500-2.500 2.500"],
@@ -484,6 +485,18 @@ const pages = {
       u.log?.length && u.state !== "checking" ? card(busy || !u.log_at ? "Output" : `Output of the last update, ${when(u.log_at)}`, term(busy ? u.log.slice(-14) : u.log)) : null,
       h("p", { class: "note" }, "Only parts with a new version are updated, in this order. Building shairport-sync can take a long time. Music keeps playing, and nothing restarts until you choose to.")];
   },
+  async "settings/backup"() {
+    const file = h("input", { type: "file", accept: ".zip,application/zip", hidden: true, onchange: act(async (e) => {
+      const f = e.target.files[0]; e.target.value = "";
+      if (!f || !(await ask("Put back this backup?", `${f.name}. Your settings and radio stations are replaced by those in the backup. Covers, logos and filters are added; the ones you have now stay.`, "Put back"))) return;
+      const d = new FormData(); d.append("file", f); toast("Putting back the backup…");
+      const r = await api("backup", "POST", d); restored = r.notes; toast("Backup put back"); await render(); await askRestart(r.needs); }) });
+    return [restored.length ? card("Still to do", restored.map((n) => h("p", { class: "note" }, n))) : null,
+      kiosk ? h("p", { class: "note" }, "Open this page on a computer or phone to download or put back a backup.") : card("Backup",
+        h("p", { class: "note" }, "One file with your settings, HAT, radio stations and their order, logos, your own covers and convolution filters."),
+        h("div", { class: "btns" }, button("Download backup", () => { toast("Making the backup…"); const a = h("a", { href: "/api/backup", download: "" }); document.body.append(a); a.click(); a.remove(); }, "primary"), file, button("Put back a backup", () => file.click()))),
+      h("p", { class: "note" }, "Not in the backup: passwords, wifi, the hostname, the levels of the DAC, and your music. The list of albums is made again by scanning.")];
+  },
   async "settings/status"() {
     const s = await api("system");
     const rows = { Model: s.model, Address: s.ips.map((i) => i.ip).join(", ") || "No network", "Shairport Sync": s.airplay || "Not running", Image: s.image,
@@ -504,6 +517,7 @@ const pages = {
         conf.values.kiosk_enabled ? row("Local screen", "The music keeps playing.", "Restart", sure("Restart the local screen?", "The music keeps playing.", "restart-screen", "Restarting the local screen…")) : null)];
   },
 };
+let restored = [];      // what is left to do after putting back a backup
 const sw = (label, on, fn, sub) => h("div", { class: "row sw" }, h("label", {}, label, sub ? h("small", {}, sub) : null), h("input", { type: "checkbox", class: "switch", role: "switch", "aria-label": label, checked: on, onchange: (e) => fn(e.target.checked) }));
 function mixerRow(cardId, m) {
   const set = act(async (part, value) => { try { await api("audio/mixer", "POST", { card: cardId, id: m.id, part, value }); } finally { render(); } });
@@ -550,6 +564,7 @@ const TABS = [["player", "Player", "note"], ["radio", "Radio", "radio"], ["files
 const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and volume"], ["settings/airplay", "AirPlay", "airplay", "Name, password and protocol"],
   ["settings/share", "Network share", "folder", "Music on your NAS or computer"],
   ["settings/screen", "Screen", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
+  ["settings/backup", "Backup", "backup", "Download your settings, or put them back"],
   ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["radio/search", "Find a station"], ["radio/station", "Edit station"], ["files/folder", "Files"]];
 let seq = 0;
 const render = act(async () => {
@@ -616,14 +631,15 @@ if (kiosk) {
     $("#osk").hidden = false; document.body.style.setProperty("--osk", $("#osk").offsetHeight + "px"); document.body.classList.add("osk"); setTimeout(() => e.target.scrollIntoView({ block: "center" }), 50);
   });
   addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement?.matches("input[type=text],input[type=password],input[type=number]")) oskHide(); }, 0));
-  let idle = Date.now(), quiet = idle; // last touch; last touch or music
-  const wake = () => { idle = quiet = Date.now(); };
+  // Not Date.now(): without a clock battery the time jumps ahead once the Pi is online, and the screen would go off at once
+  let idle = performance.now(), quiet = idle; // last touch; last touch or music
+  const wake = () => { idle = quiet = performance.now(); };
   for (const ev of ["pointerdown", "pointermove", "keydown"]) addEventListener(ev, wake, { passive: true });
   $("#blank").addEventListener("pointerdown", (e) => { e.preventDefault(); wake(); $("#blank").hidden = true; api("display/on", "POST", {}).catch(() => {}); });
   setInterval(() => {
-    const min = (Date.now() - idle) / 60000, lim = conf?.values.kiosk_blank_minutes ?? 10;
-    if (P.status === "Playing") { if (min > 1.5 && tab !== "player" && !$("#dialog").open) go("player"); quiet = Date.now(); return; }
-    if (lim && (Date.now() - quiet) / 60000 >= lim && $("#blank").hidden) { $("#blank").hidden = false; api("display/off", "POST", {}).catch(() => {}); }
+    const min = (performance.now() - idle) / 60000, lim = conf?.values.kiosk_blank_minutes ?? 10;
+    if (P.status === "Playing") { if (min > 1.5 && tab !== "player" && !$("#dialog").open) go("player"); quiet = performance.now(); return; }
+    if (lim && (performance.now() - quiet) / 60000 >= lim && $("#blank").hidden) { $("#blank").hidden = false; api("display/off", "POST", {}).catch(() => {}); }
   }, 5000);
 }
 const start = location.hash.slice(1);

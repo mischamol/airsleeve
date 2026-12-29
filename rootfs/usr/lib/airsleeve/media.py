@@ -88,6 +88,10 @@ def picture(data):
 running = set()
 
 
+# As ffmpeg does it by itself, except that mono is not made 3 dB quieter. Channels that are not there do not count.
+STEREO = "pan=stereo|" + "|".join(f"F{s}<F{s}+D{s}+0.707107FC+0.707107B{s}+0.707107S{s}" for s in "LR")
+
+
 class Source:
     """Decodes with ffmpeg to 44.1 kHz, 16 bit, which is what AirPlay 1 carries."""
     live, ahead, decoded = False, 10 * SECOND, 0
@@ -114,7 +118,7 @@ class Source:
         """Returns the number of bytes decoded."""
         self.proc = p = await asyncio.create_subprocess_exec(
             "ffmpeg", "-v", "fatal", *([] if stdin else ["-nostdin"]), *source, "-vn", "-sn", "-dn", "-map", "0:a:0",
-            "-af", "aresample=44100:resampler=soxr:dither_method=triangular", "-ac", "2", "-f", "s16be", "-",
+            "-af", STEREO + ",aresample=44100:resampler=soxr:dither_method=triangular", "-ac", "2", "-f", "s16be", "-",
             stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=None)
         n = 0
         try:
@@ -1020,6 +1024,34 @@ async def get_logo(req):
     if not os.path.exists(p):
         raise web.HTTPNotFound()
     return web.FileResponse(p)
+
+
+@routes.post("/restore")
+async def restore(req):
+    """From a backup. Logos and covers are already in place."""
+    global own
+    d = await req.json()
+    if isinstance(d.get("stations"), list):
+        new = []
+        for s in d["stations"][:200]:
+            try:
+                s = station(s)
+            except (c.Invalid, AttributeError, ValueError):
+                continue
+            if all(x["url"] != s["url"] for x in new):
+                new.append(s)
+        if new != stations.list:
+            stations.list = new
+            stations.save()
+    if isinstance(d.get("options"), dict) and bool(d["options"].get("covers", True)) != options["covers"]:
+        options["covers"] = not options["covers"]
+        c.write_atomic(OPTIONS, json.dumps(options), 0o644)
+    own = Own()
+    small.clear()
+    stations.changed()
+    index.changed()
+    background(stations.fetch_logos())
+    return web.json_response({"ok": True})
 
 
 @routes.get("/options")
