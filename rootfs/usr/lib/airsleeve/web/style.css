@@ -135,6 +135,7 @@ pre { overflow: auto; max-height: 50vh; font: 12px/1.5 ui-monospace, Menlo, "Dej
 dialog { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 18px; padding: 22px; width: min(420px, 90vw); }
 dialog::backdrop { background: rgb(0 0 0 / .6); }
 dialog h2 { margin: 0 0 8px; font-size: 20px; } dialog p { margin: 0 0 16px; color: var(--dim); }
+.choices { display: grid; gap: 10px; } .choices button { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; }
 dialog .btns { justify-content: flex-end; padding: 16px 0 0; }
 #blank { position: fixed; inset: 0; background: #000; z-index: 100; }
 

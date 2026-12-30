@@ -24,6 +24,7 @@ const ICONS = {
   output: ["M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 7h.01"],
   dsp: ["M6 4v7M6 15v5M12 4v2M12 10v10M18 4v9M18 17v3M4 13h4M10 8h4M16 15h4"],
   screen: ["M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 20.500h6"],
+  restart: ["M19.500 12a7.500 7.500 0 1 1-2.200-5.300L19.500 9M19.500 4v5h-5"],
   power: ["M12 3v8M7.500 6a8 8 0 1 0 9 0"],
   settings: ["M4 7h9M19 7h1M4 17h1M11 17h9M18.500 7a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM10.500 17a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z"],
   network: ["M3 9.500a13 13 0 0 1 18 0M6.200 13a8.500 8.500 0 0 1 11.600 0M9.300 16.300a4 4 0 0 1 5.400 0M12 19.500h.01"],
@@ -209,6 +210,19 @@ async function restart(r) {
   toast(r.busy);
   try { await api("system/" + r.path, "POST", {}); } catch (e) { $("#bye").hidden = true; throw e; }
   if (r.done) toast(r.done);
+}
+const restartRow = (title, text, path, busy, done) => h("div", { class: "row sw" }, h("div", {}, `Restart ${title}`, h("small", {}, text)),
+  button("Restart", async () => { if (await ask(`Restart ${title}?`, text, "Restart")) await restart({ path, busy, done }); }));
+// Over the page that is open. The choice itself is the confirmation.
+function powerMenu() {
+  const d = $("#dialog"); if (d.open) return;
+  const go = (path, busy) => act(async () => { d.close(); await restart({ path, busy }); });
+  d.replaceChildren(h("h2", {}, "Shut down or restart?"), h("p", {}, "Always shut down before you unplug the power. A restart takes about a minute."),
+    h("div", { class: "choices" }, h("button", { class: "danger", onclick: go("poweroff", "Shutting down…") }, icon("power"), "Shutdown"),
+      h("button", { onclick: go("reboot", "Restarting…") }, icon("restart"), "Restart"), h("button", { autofocus: true, onclick: () => d.close() }, "Cancel")));
+  d.classList.add("power");
+  d.onclose = () => d.classList.remove("power");
+  d.showModal();
 }
 // Covers the page while the Raspberry Pi goes off, and loads it again once it is back.
 function goodbye(path) {
@@ -488,11 +502,12 @@ const pages = {
     const names = [...new Set(["auto", ...s.displays, conf.values.kiosk_output])];
     return [card("Local screen", F("kiosk_enabled"), h("p", { class: "note" }, s.displays.length ? "Connected: " + s.displays.join(", ") : "No screen connected."),
       field({ ...out, kind: "enum", options: names.map((n) => [n, n === "auto" ? "Automatic" : n]) }), F("kiosk_rotation"), F("kiosk_scale"),
-      s.backlight ? F("kiosk_brightness") : null, F("kiosk_blank_minutes")),
+      s.backlight ? F("kiosk_brightness") : null, F("kiosk_blank_minutes"),
+      conf.values.kiosk_enabled ? restartRow("the local screen", "The music keeps playing.", "restart-screen", "Restarting the local screen…") : null),
       card("Player", F("return_seconds"), F("return_everywhere"))];
   },
   async "settings/airplay"() {
-    return [card("AirPlay", fields("airplay")), more("Sync and diagnostics", fields("sync"))];
+    return [card("AirPlay", fields("airplay"), restartRow("AirPlay", "The music that is playing stops.", "restart-airplay", "Restarting AirPlay…", "AirPlay restarted")), more("Sync and diagnostics", fields("sync"))];
   },
   async "settings/network"() {
     const [s, w] = await Promise.all([api("system"), api("wifi")]);
@@ -535,16 +550,6 @@ const pages = {
     const log = h("pre", { hidden: true });
     return [card("Status", h("dl", {}, Object.entries(rows).filter(([, x]) => x).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)]))),
       card("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["music", "Music"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log)];
-  },
-  async power() {
-    const row = (title, text, label, fn, cls) => h("div", { class: "row sw" }, h("div", {}, title, h("small", {}, text)), button(label, fn, cls));
-    const sure = (title, text, path, busy, done) => async () => { if (await ask(title, text, path === "poweroff" ? "Shut down" : "Restart")) await restart({ path, busy, done }); };
-    return [card("Raspberry Pi",
-        row("Shut down", "Always do this before you unplug the power.", "Shut down", sure("Shut down the Raspberry Pi?", "After that, you can only turn it on with the power button or by reconnecting power.", "poweroff", "Shutting down…"), "danger"),
-        row("Restart", "Takes about a minute.", "Restart", sure("Restart the Raspberry Pi?", "The music stops. This takes about a minute.", "reboot", "Restarting…"))),
-      card("Restart one part",
-        row("AirPlay", "The music that is playing stops.", "Restart", sure("Restart AirPlay?", "The music that is playing stops.", "restart-airplay", "Restarting AirPlay…", "AirPlay restarted")),
-        conf.values.kiosk_enabled ? row("Local screen", "The music keeps playing.", "Restart", sure("Restart the local screen?", "The music keeps playing.", "restart-screen", "Restarting the local screen…")) : null)];
   },
 };
 let restored = [];      // what is left to do after putting back a backup
@@ -596,6 +601,7 @@ const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and vol
   ["settings/display", "Display", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
   ["settings/backup", "Backup", "backup", "Download your settings, or put them back"],
   ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["radio/search", "Find a station"], ["radio/station", "Edit station"], ["files/folder", "Files"], ["dsp/filter", "Filter settings"]];
+const isPage = (t) => t === "player" || Object.hasOwn(pages, t);
 let irName = "";     // the filter on that page
 let seq = 0;
 const render = act(async () => {
@@ -619,8 +625,8 @@ function up() {
   const y = listTop; go(tab === "files/folder" ? fromTab : tab.split("/")[0]); listTop = y;
 }
 function go(t) { listTop = 0; if (t === "files/folder" && !folder) t = "files"; if (t === "radio/station" && !stationUrl) t = "radio"; if (t === "dsp/filter" && !irName) t = "dsp"; if (!t.startsWith("radio")) arranging = false; tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
-$("#nav").append(...TABS.map(([id, label, ic]) => h("button", { onclick: () => go(id) }, icon(ic), label)));
-addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && [...TABS, ...SUBS].some((x) => x[0] === t)) go(t); });
+$("#nav").append(...TABS.map(([id, label, ic]) => h("button", id === "power" ? { onclick: powerMenu, "aria-haspopup": "dialog" } : { onclick: () => go(id) }, icon(ic), label)));
+addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && isPage(t)) go(t); });
 
 // ---- Back to the player while something plays, on the local screen and, if chosen, in every browser ----
 let idle = performance.now(), choosing = false; // last touch; a file is being chosen
@@ -631,6 +637,7 @@ for (const ev of ["change", "cancel", "pointerdown", "keydown"]) addEventListene
 const unsaved = () => !$("#osk").hidden || $("#unsaved") || document.activeElement?.matches("main select") || [...document.querySelectorAll("main input[type=text], main input[type=password]")].some((i) => i.value !== i.defaultValue);
 setInterval(() => {
   const sec = (performance.now() - idle) / 1000, back = conf?.values.return_seconds ?? 10;
+  if (sec >= 30 && $("#dialog").classList.contains("power")) $("#dialog").close(); // left open
   if (back && (kiosk || conf?.values.return_everywhere) && P.status === "Playing" && tab !== "player" && !$("#dialog").open && !choosing && !sessionStorage.updating && sec >= (unsaved() ? Math.max(back, 120) : back)) go("player");
 }, 1000);
 
@@ -686,5 +693,5 @@ if (kiosk) {
   }, 1000);
 }
 const start = location.hash.slice(1);
-if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = ["files/folder", "radio/station", "dsp/filter"].includes(start) ? start.split("/")[0] : start;
+if (isPage(start)) tab = ["files/folder", "radio/station", "dsp/filter"].includes(start) ? start.split("/")[0] : start;
 render(); connect();
