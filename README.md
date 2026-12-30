@@ -17,7 +17,7 @@ On a local screen, such as the Raspberry Pi Touch Display 2:
 
 <img src="docs/screen.jpg" width="75%" alt="Player on a landscape touchscreen">
 
-Rotation, scale, brightness and when the screen turns off are under **Settings > Display**. There you also set after how many seconds without a touch or key the GUI returns to the player while something plays (10 by default, 0 is never). That applies to the local screen and to every browser.
+Rotation, scale, brightness and when the screen turns off are under **Settings > Display**. There you also set after how many seconds without a touch or key the screen returns to the player while something plays (10 by default, 0 is never). Turn on **Also on other screens** to do the same on phones and computers.
 
 ## Installing
 
@@ -81,7 +81,7 @@ AirSleeve measures each filter when you upload it, and sets two things from the 
 - **Filter length:** the part of the file that matters.
 - **Latency offset:** the time from the start of the file to its highest peak. A linear-phase filter has that peak halfway, and makes the sound that much later. AirPlay then starts that much earlier, so the sound stays in time with video and other speakers. This takes effect after a restart of AirPlay, which AirSleeve asks for.
 
-You can change both for each filter under **Advanced**, and go back with **Automatic**. The offset under **Settings > AirPlay** is added to it; use that one for a slow amplifier, for example. shairport-sync has one offset for all sample rates, so if your 44.1 and 48 kHz filters differ, that of the 44.1 kHz filter is used.
+You can change both for each filter with the pencil next to it, and go back with **Automatic**. The offset under **Settings > AirPlay** is added to it; use that one for a slow amplifier, for example. shairport-sync has one offset for all sample rates, so if your 44.1 and 48 kHz filters differ, that of the 44.1 kHz filter is used.
 
 ## Updating
 
@@ -96,8 +96,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.9.tar.gz | tar xz
-sudo airsleeve-0.2.9/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.10.tar.gz | tar xz
+sudo airsleeve-0.2.10/install.sh
 ```
 
 ## Backup
@@ -134,14 +134,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.2.9.img.xz image/
+build/vm.sh pull out/airsleeve-0.2.10.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.2.9.img.xz
+python3 build/make-manifest.py image/airsleeve-0.2.10.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to make the bookmark icons and start screen again.

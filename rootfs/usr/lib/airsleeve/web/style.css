@@ -62,7 +62,7 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .ctl [aria-pressed=true] { color: var(--accent); }
 .vol { display: flex; align-items: center; gap: 4px; } .vol .icon { flex: none; margin: 0 -8px; }
 .tune h2 { overflow-wrap: anywhere; } .tune input { width: 6em; }
-.ir { flex-wrap: wrap; gap: 0 10px; } .ir .pick { gap: 8px; flex: 1 1 160px; width: auto; min-width: 0; } .ir .pick span { min-width: 0; overflow-wrap: anywhere; } .ir > button:not(.pick) { margin: 6px 0; padding: 0; width: 6.8em; }
+.rng.ir { gap: 0; border-top: 1px solid var(--line); } .ir .pick { flex: 1; min-width: 0; border-top: 0; } .ir .pick span { min-width: 0; overflow-wrap: anywhere; } .ir .dot { order: -1; } .ir > .icon { flex: none; color: var(--dim); } .ir > .icon:last-child { margin-right: -12px; }
 .vol output { flex: none; width: 4.6em; text-align: right; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tech { color: var(--dim); font-size: 13px; text-align: center; min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .idle { min-height: 100%; display: grid; place-content: center; justify-items: center; text-align: center; padding: 32px; gap: 10px; }
@@ -124,7 +124,8 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--dim); flex: none; }
 [aria-checked=true] .dot { border: 7px solid var(--accent); }
 .dot.sq { border-radius: 6px; }
-[aria-checked=true] .dot.sq { border: 2px solid var(--accent); background: var(--accent); }
+[aria-checked=true] .dot.sq { border: 2px solid var(--accent); background: var(--accent); display: grid; place-items: center; }
+[aria-checked=true] .dot.sq::after { content: ""; width: 5px; height: 10px; margin-top: -3px; border: solid var(--on-accent); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 20px; margin: 0; padding: 14px 0; border-top: 1px solid var(--line); }
 dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 pre { overflow: auto; max-height: 50vh; font: 12px/1.5 ui-monospace, Menlo, "DejaVu Sans Mono", monospace; background: var(--bg); border-radius: 10px; padding: 12px; margin: 0 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }

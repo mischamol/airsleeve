@@ -35,6 +35,7 @@ const ICONS = {
   disk: ["M8 3h8v6H8zM6 9h12v9a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3zM11 6h.01M13.500 6h.01"],
   star: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z"], starred: ["M12 4l2.500 5.100 5.600.8-4 4 .9 5.600-5-2.600-5 2.600.9-5.600-4-4 5.600-.8z", 1],
   move: ["M12 3.500v17M3.500 12h17M9.500 6 12 3.500 14.500 6M9.500 18l2.500 2.500 2.500-2.500M6 9.500 3.500 12 6 14.500M18 9.500l2.500 2.500-2.500 2.500"],
+  edit: ["M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19zM14 6.500l3.500 3.500"], trash: ["M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v5.500M14 11v5.500"],
   back: ["M14.500 5l-7 7 7 7"], go: ["M9.500 5l7 7-7 7"],
 };
 function icon(n) {
@@ -458,8 +459,9 @@ const pages = {
     return [...warnings(),
       card("Convolution", F("convolution_enabled"), irs.length ? null : h("p", { class: "note" }, "Add an impulse response, such as a room correction from REW. Use a separate file for each sample rate (44.1 and 48 kHz)."),
         irs.length > 1 ? h("p", { class: "note" }, "One filter works at a time: the one for the sample rate that is playing. Choose one for each sample rate.") : null,
-        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return h("div", { class: "rng ir" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))}\u00a0s${on && v.ir_manual[i.name] ? " · adjusted by you" : ""}`, true),
-          on ? h("button", { "aria-label": `Advanced settings of ${i.name}`, onclick: () => { const y = $("#main").scrollTop; irName = i.name; go("dsp/filter"); listTop = y; } }, "Advanced") : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })); }),
+        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return h("div", { class: "rng ir" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))}\u00a0s${v.ir_manual[i.name] ? " · adjusted by you" : ""}`, true),
+          h("button", { class: "icon", title: "Edit", "aria-label": `Edit ${i.name}`, onclick: () => { const y = $("#main").scrollTop; irName = i.name; go("dsp/filter"); listTop = y; } }, icon("edit")),
+          h("button", { class: "icon", title: on ? "In use: turn this filter off to delete it" : "Delete", "aria-label": `Delete ${i.name}`, disabled: on, onclick: act(async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } }) }, icon("trash"))); }),
         kiosk ? h("p", { class: "note" }, "Add files from a computer or phone.") : h("div", { class: "btns" }, file, button("Add impulse response", () => file.click())),
         F("convolution_gain"), F("convolution_thread_pool_size")),
       card("Loudness", v.volume_mode === "hardware" ? h("p", { class: "note" }, "Loudness only works with software volume. You are using hardware volume; change that under Settings > Output.") : [F("loudness_enabled"), F("loudness_reference_volume_db")])];
@@ -487,7 +489,7 @@ const pages = {
     return [card("Local screen", F("kiosk_enabled"), h("p", { class: "note" }, s.displays.length ? "Connected: " + s.displays.join(", ") : "No screen connected."),
       field({ ...out, kind: "enum", options: names.map((n) => [n, n === "auto" ? "Automatic" : n]) }), F("kiosk_rotation"), F("kiosk_scale"),
       s.backlight ? F("kiosk_brightness") : null, F("kiosk_blank_minutes")),
-      card("All screens and browsers", F("return_seconds"))];
+      card("Player", F("return_seconds"), F("return_everywhere"))];
   },
   async "settings/airplay"() {
     return [card("AirPlay", fields("airplay")), more("Sync and diagnostics", fields("sync"))];
@@ -620,7 +622,7 @@ function go(t) { listTop = 0; if (t === "files/folder" && !folder) t = "files"; 
 $("#nav").append(...TABS.map(([id, label, ic]) => h("button", { onclick: () => go(id) }, icon(ic), label)));
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && [...TABS, ...SUBS].some((x) => x[0] === t)) go(t); });
 
-// ---- Back to the player while something plays, on the local screen and in every browser ----
+// ---- Back to the player while something plays, on the local screen and, if chosen, in every browser ----
 let idle = performance.now(), choosing = false; // last touch; a file is being chosen
 for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "scroll"]) addEventListener(ev, () => { idle = performance.now(); }, { passive: true, capture: true });
 addEventListener("click", (e) => { if (e.target.matches?.("input[type=file]")) choosing = true; }, true);
@@ -629,7 +631,7 @@ for (const ev of ["change", "cancel", "pointerdown", "keydown"]) addEventListene
 const unsaved = () => !$("#osk").hidden || $("#unsaved") || document.activeElement?.matches("main select") || [...document.querySelectorAll("main input[type=text], main input[type=password]")].some((i) => i.value !== i.defaultValue);
 setInterval(() => {
   const sec = (performance.now() - idle) / 1000, back = conf?.values.return_seconds ?? 10;
-  if (back && P.status === "Playing" && tab !== "player" && !$("#dialog").open && !choosing && !sessionStorage.updating && sec >= (unsaved() ? Math.max(back, 120) : back)) go("player");
+  if (back && (kiosk || conf?.values.return_everywhere) && P.status === "Playing" && tab !== "player" && !$("#dialog").open && !choosing && !sessionStorage.updating && sec >= (unsaved() ? Math.max(back, 120) : back)) go("player");
 }, 1000);
 
 // ---- Local screen: keyboard and sleep ----
