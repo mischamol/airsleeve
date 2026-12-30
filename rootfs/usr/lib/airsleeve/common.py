@@ -101,6 +101,8 @@ SCHEMA = [
     S("kiosk_rotation", "display", "Rotation", "enum", "normal", scope="kiosk",
       options=[["normal", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]]),
     S("kiosk_scale", "display", "Scale", "int", 150, scope="kiosk", min=75, max=300, step=5, unit="%"),
+    S("return_seconds", "display", "Return to Player after", "int", 10, scope="ui", min=0, max=300, step=5, unit="s",
+      help="When something plays and you do nothing on the page. 0 = never."),
     S("kiosk_blank_minutes", "display", "Turn screen off after", "int", 10, scope="ui", min=0, max=240, unit="min",
       help="When there is no touch and no music. 0 = never."),
     S("kiosk_brightness", "display", "Brightness", "int", 80, scope="ui", min=5, max=100, unit="%"),

@@ -967,7 +967,7 @@ async def put_backup(req):
     if isinstance(share, dict) and share != now:
         where = f"{share.get('server')}/{share.get('share')}"
         if share.get("user") or now:
-            notes.append(f"Network share {where}: connect it again under Settings > Network share{', with its password' if share.get('user') else ''}.")
+            notes.append(f"Network share {where}: connect it again under Settings > Radio and files{', with its password' if share.get('user') else ''}.")
         else:
             try:
                 await helper("nas-save", **{k: str(share.get(k) or "") for k in ("server", "share", "user")}, password="")

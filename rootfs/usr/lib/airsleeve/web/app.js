@@ -305,14 +305,20 @@ const when = (s) => new Date(s * 1000).toLocaleString("en-GB", { day: "numeric",
 let scan = null;
 const scanText = () => scan.total ? `${scan.place}: cover ${scan.done} of ${scan.total}` : `${scan.place || "Looking for music"}: ${scan.count || 0} albums`;
 setInterval(async () => {
-  if (tab !== "files" || !scan?.scanning || document.hidden) return;
+  if (!["files", "settings/music"].includes(tab) || !scan?.scanning || document.hidden) return;
   try {
     const s = await api("music/albums?status=1"); scan = { ...scan, ...s };
-    if (!s.scanning && !editing()) await render(); else if ($("#count")) $("#count").textContent = scanText();
+    if (tab === "settings/music") showScan(); // not render(): that would empty the fields of the share
+    else if (!s.scanning && !editing()) await render(); else if ($("#count")) $("#count").textContent = scanText();
   } catch { /* the service is restarting */ }
 }, 1000);
-let fromList = false, wanted = "", listTop = 0;
-const openFolder = (p, list = false) => { const y = tab === "files" ? $("#main").scrollTop : listTop; fromList = list; folder = p; $("#main").dataset.tab = ""; if (tab === "files/folder") render(); else go("files/folder"); listTop = y; };
+function showScan() {
+  const b = $("#scan"); if (!b) return;
+  b.disabled = !!scan.scanning; b.textContent = scan.scanning ? "Scanning…" : "Scan for changes";
+  $("#count").textContent = scan.scanning ? scanText() : scan.problem || (scan.at ? `Last scan: ${when(scan.at)}` : "Not scanned yet");
+}
+let fromList = false, fromTab = "files", wanted = "", listTop = 0;
+const openFolder = (p, list = false) => { const y = tab === "files" ? $("#main").scrollTop : listTop; if (tab !== "files/folder") fromTab = tab; fromList = list; folder = p; $("#main").dataset.tab = ""; if (tab === "files/folder") render(); else go("files/folder"); listTop = y; };
 const pages = {
   async radio() {
     // An update leaves the music service on the old version for as long as it plays.
@@ -328,8 +334,7 @@ const pages = {
     if (arranging) draggable(grid, act(async (tiles) => { const urls = tiles.map((t) => t.dataset.url); if (urls.join() !== st.map((s) => s.url).join()) await api("music/stations/order", "POST", { urls }); await render(); }));
     return [h("section", {}, h("div", { class: "bar2" }, st.length && opt ? button(arranging ? "Done" : "Edit", () => { arranging = !arranging; render(); }, arranging ? "primary" : "") : null, arranging ? null : button("Find a station", () => go("radio/search"))),
         arranging ? h("p", { class: "note" }, "Drag a station by its handle to move it. Choose a station to change its name or logo, or to remove it.") : null,
-        st.length ? grid : h("p", { class: "note" }, "You have no stations yet."), opt ? null : h("p", { class: "note" }, "An update is installed. Editing stations is possible once the music has stopped.")),
-      opt ? card("", sw("Look up covers for radio", opt.covers, act(async (on) => { await api("music/options", "POST", { covers: on }); render(); }), "If a station does not send the cover of a song, artist and title are looked up in the iTunes Store.")) : null];
+        st.length ? grid : h("p", { class: "note" }, "You have no stations yet."), opt ? null : h("p", { class: "note" }, "An update is installed. Editing stations is possible once the music has stopped."))];
   },
   // Every album on the disks and the share, sorted by artist.
   async files() {
@@ -345,13 +350,11 @@ const pages = {
     const q = h("input", { type: "search", "aria-label": "Search albums", placeholder: "Search album or artist", value: wanted, autocomplete: "off", maxLength: 60, oninput: (e) => { wanted = e.target.value; filter(); } });
     filter();
     return [b.problem ? h("p", { class: "note" }, b.problem) : null, all ? null : h("p", { class: "note" }, "An update is installed. Your albums show here once the music has stopped."),
-      b.places.length && all ? h("div", { class: "bar2" }, list.length > 12 ? q : null, count, h("button", { id: "scan", disabled: !!all.scanning, onclick: act(async () => { await api("music/albums/scan", "POST", {}); await render(); }) }, all.scanning ? "Scanning…" : "Scan for changes")) : null,
+      b.places.length && all ? h("div", { class: "bar2" }, list.length > 12 ? q : null, count) : null,
       all?.problem ? h("p", { class: "note" }, all.problem) : null,
       list.length ? h("div", { class: "grid" + (list.length > 150 ? " many" : "") }, tiles.map((t) => t[1])) : null,
       all && b.places.length && !list.length && !all.scanning ? h("p", { class: "note" }, "There is no music on the connected disk or share.") : null,
-      card("Folders", b.places.map((p) => entry(p.kind === "usb" ? "disk" : "network", p.name, p.kind === "usb" ? "USB" : b.nas, () => openFolder(p.path))),
-        b.places.length || b.problem ? null : h("p", { class: "note" }, "Connect a USB disk, or add a network share. Your albums then show here."),
-        h("div", { class: "btns" }, button(b.nas ? "Share settings" : "Add a network share", () => go("settings/share"))))];
+      b.places.length || b.problem ? null : h("p", { class: "note" }, "Connect a USB disk, or add a network share under Settings > Radio and files. Your albums then show here.")];
   },
   async "radio/station"() {
     const st = await api("music/stations"), i = st.findIndex((x) => x.url === stationUrl), s = st[i];
@@ -393,14 +396,21 @@ const pages = {
       b.dirs.length ? h("div", { class: "grid" }, b.dirs.map((d) => tile(picture(url(at + "/" + d), d, "folder"), d, "", () => openFolder(at + "/" + d)))) : null,
       list && !b.dirs.length ? h("div", { class: "album" }, picture(url(at, true), name, "note"), h("div", {}, title, by, change)) : null, list, list && b.dirs.length ? change : null];
   },
-  async "settings/share"() {
-    const s = await api("share"), F = (id, label, help, value, type = "text") => h("div", { class: "row" }, h("div", {}, h("label", { for: id }, label), help ? h("small", {}, help) : null),
+  async "settings/music"() {
+    const [s, opt, st, b] = await Promise.all([api("share"), api("music/options").catch(() => null), api("music/albums?status=1").catch(() => null), api("music/browse").catch(() => null)]), F = (id, label, help, value, type = "text") => h("div", { class: "row" }, h("div", {}, h("label", { for: id }, label), help ? h("small", {}, help) : null),
       h("input", { type, id, value, maxLength: 200, autocomplete: "off", autocapitalize: "none", ...(type === "password" && s.user ? { placeholder: "Set" } : {}) }));
-    return [card("Music on your NAS or computer", F("nas-server", "Server", "Name or IP address, such as nas.local", s.server), F("nas-share", "Share", "Such as music, or music/albums", s.share),
+    scan = st;
+    setTimeout(() => scan && showScan());
+    return [opt && st ? null : h("p", { class: "note" }, "An update is installed. The settings for radio and albums show here once the music has stopped."),
+      opt ? card("Radio", sw("Look up covers for radio", opt.covers, act(async (on) => { await api("music/options", "POST", { covers: on }); }), "If a station does not send the cover of a song, artist and title are looked up in the iTunes Store.")) : null,
+      st ? card("Albums", b?.places.length ? h("div", { class: "row sw" }, h("div", {}, "Disks and network share", h("small", { id: "count" })), h("button", { id: "scan", onclick: act(async () => { await api("music/albums/scan", "POST", {}); scan = { ...scan, scanning: true, total: 0, count: 0, place: "" }; showScan(); }) }))
+        : h("p", { class: "note" }, "Connect a USB disk, or add a network share below.")) : null,
+      b?.places.length ? card("Folders", b.places.map((p) => entry(p.kind === "usb" ? "disk" : "network", p.name, p.kind === "usb" ? "USB" : b.nas, () => openFolder(p.path)))) : null,
+      card("Network share", F("nas-server", "Server", "Name or IP address, such as nas.local", s.server), F("nas-share", "Share", "Such as music, or music/albums", s.share),
       F("nas-user", "User name", "Leave empty if none is needed.", s.user), F("nas-password", "Password", "", "", "password"),
       h("div", { class: "btns" }, button("Connect", async () => { toast("Connecting…"); const v = (k) => $("#nas-" + k).value; await api("share/save", "POST", { server: v("server").trim(), share: v("share").trim(), user: v("user").trim(), password: v("password") }); toast("Connected"); go("files"); }, "primary"),
         s.server ? button("Remove", async () => { if (await ask("Remove the network share?", "Your files stay where they are.", "Remove")) { await api("share/forget", "POST", {}); render(); } }) : null)),
-      h("p", { class: "note" }, "Windows sharing (SMB). AirSleeve only reads your files and never changes them. Use an account that may only read.")];
+      h("p", { class: "note" }, "Music on your NAS or computer, over Windows sharing (SMB). AirSleeve only reads your files and never changes them. Use an account that may only read.")];
   },
   async settings() {
     const v = await api("system");
@@ -430,7 +440,7 @@ const pages = {
         hat?.note ? h("p", { class: "note" }, hat.note) : null,
         (hat?.params || []).map((p) => sw(PN[p] || p, hatDraft.params.includes(p), (on) => { hatDraft.params = hat.params.filter((q) => (q === p ? on : hatDraft.params.includes(q))); render(); })),
         sw("Built-in headphone jack", hatDraft.onboard, (on) => { hatDraft.onboard = on; render(); }, "Pi 4 only. Turning it off can prevent conflicts with a HAT."),
-        dirty ? h("div", { class: "btns" }, button("Save", async () => { const r = await api("audio/hat", "POST", hatDraft); hatDraft = null; toast("Saved"); await render(); await askRestart(r.needs); }, "primary"), button("Cancel", () => { hatDraft = null; render(); })) : null),
+        dirty ? h("div", { class: "btns", id: "unsaved" }, button("Save", async () => { const r = await api("audio/hat", "POST", hatDraft); hatDraft = null; toast("Saved"); await render(); await askRestart(r.needs); }, "primary"), button("Cancel", () => { hatDraft = null; render(); })) : null),
       card("Volume", fields("volume", ["mixer_control", "volume_control_combined_hardware_priority", ...(hw.length || v.volume_mode === "hardware" ? [] : ["volume_mode"])]),
         !hw.length && v.volume_mode !== "hardware" ? h("p", { class: "note" }, "This device has no hardware control; volume is handled in software.") : null,
         v.volume_mode === "hardware" ? [h("div", { class: "row" }, h("label", { for: "mixer" }, "Hardware control"), h("select", { id: "mixer", onchange: (e) => { e.target.blur(); save({ mixer_control: e.target.value }); } }, hw.map((m) => h("option", { value: m.id, selected: m.id === v.mixer_control }, m.name)))), field(schema.find((s) => s.key === "volume_control_combined_hardware_priority"))] : null),
@@ -470,13 +480,14 @@ const pages = {
     c.classList.add("tune");
     return [...warnings(), c];
   },
-  async "settings/screen"() {
+  async "settings/display"() {
     const s = await api("system"), F = (k) => field(schema.find((x) => x.key === k));
     const out = schema.find((x) => x.key === "kiosk_output");
     const names = [...new Set(["auto", ...s.displays, conf.values.kiosk_output])];
     return [card("Local screen", F("kiosk_enabled"), h("p", { class: "note" }, s.displays.length ? "Connected: " + s.displays.join(", ") : "No screen connected."),
-      field({ ...out, kind: "enum", options: names.map((n) => [n, n === "auto" ? "Automatic" : n]) }), F("kiosk_rotation"), F("kiosk_scale")),
-      card("Power", s.backlight ? F("kiosk_brightness") : null, F("kiosk_blank_minutes"))];
+      field({ ...out, kind: "enum", options: names.map((n) => [n, n === "auto" ? "Automatic" : n]) }), F("kiosk_rotation"), F("kiosk_scale"),
+      s.backlight ? F("kiosk_brightness") : null, F("kiosk_blank_minutes")),
+      card("All screens and browsers", F("return_seconds"))];
   },
   async "settings/airplay"() {
     return [card("AirPlay", fields("airplay")), more("Sync and diagnostics", fields("sync"))];
@@ -579,8 +590,8 @@ async function join(n) {
 // ---- Navigation ----
 const TABS = [["player", "Player", "note"], ["radio", "Radio", "radio"], ["files", "Files", "music"], ["dsp", "Sound", "dsp"], ["settings", "Settings", "settings"], ["power", "Shutdown", "power"]];
 const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and volume"], ["settings/airplay", "AirPlay", "airplay", "Name, password and protocol"],
-  ["settings/share", "Network share", "folder", "Music on your NAS or computer"],
-  ["settings/screen", "Screen", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
+  ["settings/music", "Radio and files", "music", "Radio covers, album scan and network share"],
+  ["settings/display", "Display", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
   ["settings/backup", "Backup", "backup", "Download your settings, or put them back"],
   ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["radio/search", "Find a station"], ["radio/station", "Edit station"], ["files/folder", "Files"], ["dsp/filter", "Filter settings"]];
 let irName = "";     // the filter on that page
@@ -603,13 +614,25 @@ const render = act(async () => {
 function up() {
   const at = folder.split("/");
   if (tab === "files/folder" && !fromList && at.length > (at[0] === "usb" ? 2 : 1)) { folder = at.slice(0, -1).join("/"); $("#main").dataset.tab = ""; return render(); }
-  const y = listTop; go(tab.split("/")[0]); listTop = y;
+  const y = listTop; go(tab === "files/folder" ? fromTab : tab.split("/")[0]); listTop = y;
 }
 function go(t) { listTop = 0; if (t === "files/folder" && !folder) t = "files"; if (t === "radio/station" && !stationUrl) t = "radio"; if (t === "dsp/filter" && !irName) t = "dsp"; if (!t.startsWith("radio")) arranging = false; tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
 $("#nav").append(...TABS.map(([id, label, ic]) => h("button", { onclick: () => go(id) }, icon(ic), label)));
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && [...TABS, ...SUBS].some((x) => x[0] === t)) go(t); });
 
-// ---- Local screen: keyboard, sleep, back to player ----
+// ---- Back to the player while something plays, on the local screen and in every browser ----
+let idle = performance.now(), choosing = false; // last touch; a file is being chosen
+for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "scroll"]) addEventListener(ev, () => { idle = performance.now(); }, { passive: true, capture: true });
+addEventListener("click", (e) => { if (e.target.matches?.("input[type=file]")) choosing = true; }, true);
+for (const ev of ["change", "cancel", "pointerdown", "keydown"]) addEventListener(ev, () => { choosing = false; idle = performance.now(); }, true);
+// Something typed or chosen that is not saved yet, or an open list: that gets more time.
+const unsaved = () => !$("#osk").hidden || $("#unsaved") || document.activeElement?.matches("main select") || [...document.querySelectorAll("main input[type=text], main input[type=password]")].some((i) => i.value !== i.defaultValue);
+setInterval(() => {
+  const sec = (performance.now() - idle) / 1000, back = conf?.values.return_seconds ?? 10;
+  if (back && P.status === "Playing" && tab !== "player" && !$("#dialog").open && !choosing && !sessionStorage.updating && sec >= (unsaved() ? Math.max(back, 120) : back)) go("player");
+}, 1000);
+
+// ---- Local screen: keyboard and sleep ----
 let oskTarget, shift = false, sym = false;
 function oskHide() { $("#osk").hidden = true; document.body.classList.remove("osk"); }
 if (kiosk) {
@@ -650,15 +673,15 @@ if (kiosk) {
   });
   addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement?.matches("input[type=text],input[type=password],input[type=number]")) oskHide(); }, 0));
   // Not Date.now(): without a clock battery the time jumps ahead once the Pi is online, and the screen would go off at once
-  let idle = performance.now(), quiet = idle; // last touch; last touch or music
-  const wake = () => { idle = quiet = performance.now(); };
+  let quiet = performance.now(); // last touch or music
+  const wake = () => { quiet = performance.now(); };
   for (const ev of ["pointerdown", "pointermove", "keydown"]) addEventListener(ev, wake, { passive: true });
   $("#blank").addEventListener("pointerdown", (e) => { e.preventDefault(); wake(); $("#blank").hidden = true; api("display/on", "POST", {}).catch(() => {}); });
   setInterval(() => {
-    const min = (performance.now() - idle) / 60000, lim = conf?.values.kiosk_blank_minutes ?? 10;
-    if (P.status === "Playing") { if (min > 1.5 && tab !== "player" && !$("#dialog").open) go("player"); quiet = performance.now(); return; }
+    const lim = conf?.values.kiosk_blank_minutes ?? 10;
+    if (P.status === "Playing") { quiet = performance.now(); return; }
     if (lim && (performance.now() - quiet) / 60000 >= lim && $("#blank").hidden) { $("#blank").hidden = false; api("display/off", "POST", {}).catch(() => {}); }
-  }, 5000);
+  }, 1000);
 }
 const start = location.hash.slice(1);
 if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = ["files/folder", "radio/station", "dsp/filter"].includes(start) ? start.split("/")[0] : start;
