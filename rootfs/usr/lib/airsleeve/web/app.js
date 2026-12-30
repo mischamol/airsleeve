@@ -443,26 +443,32 @@ const pages = {
     // shairport-sync uses the first file with the right rate and channels, or else a mono one: show only what it really uses
     const clash = (a, b) => a.rate === b.rate && (a.channels === b.channels || a.channels === 1 || b.channels === 1), used = [];
     for (const i of v.ir_files.map((n) => irs.find((x) => x.name === n)).filter(Boolean).sort((a, b) => (a.channels === 1) - (b.channels === 1))) if (!used.some((x) => clash(x, i))) used.push(i);
-    // Measured when the file was added; what the user fills in goes first
-    const tune = (i) => {
-      const mine = v.ir_manual[i.name] || {}, set = (d) => { const all = { ...v.ir_manual, [i.name]: d }; if (!Object.keys(d).length) delete all[i.name]; return save({ ir_manual: all }); };
-      const line = (key, label, help, auto, unit, scale, min, max, step) => h("div", { class: "row" }, h("div", {}, h("label", { for: `${key}-${i.name}` }, label), h("small", {}, key in mine ? `Set by you. Measured: ${num(auto, unit)}.` : help)),
-        h("div", { class: "rng" }, h("input", { type: "number", id: `${key}-${i.name}`, value: String(+((mine[key] ?? auto / scale) * scale).toFixed(2)), min: String(min), max: String(max), step: String(step), onkeydown: (e) => e.key === "Enter" && e.target.blur(),
-          onchange: (e) => { const { [key]: _, ...rest } = mine; return set(e.target.value === "" ? rest : { ...rest, [key]: +e.target.value / scale }); } }), h("span", { class: "note" }, unit),
-          key in mine ? button("Automatic", () => { const { [key]: _, ...rest } = mine; return set(rest); }) : null));
-      return h("div", { class: "tune" }, line("length", "Filter length", "Automatic: the part of the file that matters.", i.length, "s", 1, 0.05, 10, 0.01),
-        line("offset", "Latency offset", i.delay ? "Automatic: this filter makes the sound later, so it starts earlier." : "Automatic: this filter does not delay the sound.", -Math.round(i.delay * 1e4) / 10 || 0, "ms", 1000, -1000, 1000, 0.1));
-    };
     const file = h("input", { type: "file", accept: ".wav,.flac,.aif,.aiff,.w64", hidden: true, onchange: act(async (e) => {
       const f = new FormData(); f.append("file", e.target.files[0]); await api("ir", "POST", f); toast("Impulse response added"); render(); }) });
     return [...warnings(),
       card("Convolution", F("convolution_enabled"), irs.length ? null : h("p", { class: "note" }, "Add an impulse response, such as a room correction from REW. Use a separate file for each sample rate (44.1 and 48 kHz)."),
         irs.length > 1 ? h("p", { class: "note" }, "One filter works at a time: the one for the sample rate that is playing. Choose one for each sample rate.") : null,
-        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return [h("div", { class: "rng" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))} s`, true),
-          on ? null : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })), on ? tune(i) : null]; }),
+        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return h("div", { class: "rng ir" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))} s${on && v.ir_manual[i.name] ? " · adjusted by you" : ""}`, true),
+          on ? h("button", { "aria-label": `Advanced settings of ${i.name}`, onclick: () => { const y = $("#main").scrollTop; irName = i.name; go("dsp/filter"); listTop = y; } }, "Advanced") : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })); }),
         kiosk ? h("p", { class: "note" }, "Add files from a computer or phone.") : h("div", { class: "btns" }, file, button("Add impulse response", () => file.click())),
         F("convolution_gain"), F("convolution_thread_pool_size")),
       card("Loudness", v.volume_mode === "hardware" ? h("p", { class: "note" }, "Loudness only works with software volume. You are using hardware volume; change that under Settings > Output.") : [F("loudness_enabled"), F("loudness_reference_volume_db")])];
+  },
+  async "dsp/filter"() {
+    const v = conf.values, i = (await api("ir")).find((x) => x.name === irName);
+    if (!i) return [h("p", { class: "note" }, "This filter is no longer there.")];
+    // Measured when the file was added; what the user fills in goes first
+    const mine = v.ir_manual[i.name] || {}, set = (d) => { const all = { ...v.ir_manual, [i.name]: d }; if (!Object.keys(d).length) delete all[i.name]; return save({ ir_manual: all }); };
+    const line = (key, label, help, auto, unit, scale, min, max, step) => h("div", { class: "row" }, h("div", {}, h("label", { for: "ir-" + key }, label), h("small", {}, key in mine ? `Set by you. Measured: ${num(auto, unit)}.` : help)),
+      h("div", { class: "rng" }, h("input", { type: "number", id: "ir-" + key, value: String(+((mine[key] ?? auto / scale) * scale).toFixed(2)), min: String(min), max: String(max), step: String(step), onkeydown: (e) => e.key === "Enter" && e.target.blur(),
+        onchange: (e) => { const { [key]: _, ...rest } = mine; return set(e.target.value === "" ? rest : { ...rest, [key]: +e.target.value / scale }); } }), h("span", { class: "note" }, unit),
+        key in mine ? button("Automatic", () => { const { [key]: _, ...rest } = mine; return set(rest); }) : null));
+    const c = card(i.name, line("length", "Filter length", "Automatic: the part of the file that matters.", i.length, "s", 1, 0.05, 10, 0.01),
+      line("offset", "Latency offset", i.delay ? "Automatic: this filter makes the sound later, so it starts earlier." : "Automatic: this filter does not delay the sound.", -Math.round(i.delay * 1e4) / 10 || 0, "ms", 1000, -1000, 1000, 0.1),
+      h("p", { class: "note" }, "AirSleeve looks for the highest peak in the filter. The time from the start of the file to that peak is the delay, and AirPlay starts exactly that much earlier. ",
+        i.delay ? `In this filter the peak is at ${num(Math.round(i.delay * 1e4) / 10, "ms")}.` : "In this filter the peak is within 2 ms of the start, so nothing needs to be corrected."));
+    c.classList.add("tune");
+    return [...warnings(), c];
   },
   async "settings/screen"() {
     const s = await api("system"), F = (k) => field(schema.find((x) => x.key === k));
@@ -576,7 +582,8 @@ const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and vol
   ["settings/share", "Network share", "folder", "Music on your NAS or computer"],
   ["settings/screen", "Screen", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
   ["settings/backup", "Backup", "backup", "Download your settings, or put them back"],
-  ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["radio/search", "Find a station"], ["radio/station", "Edit station"], ["files/folder", "Files"]];
+  ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["radio/search", "Find a station"], ["radio/station", "Edit station"], ["files/folder", "Files"], ["dsp/filter", "Filter settings"]];
+let irName = "";     // the filter on that page
 let seq = 0;
 const render = act(async () => {
   document.querySelectorAll("nav button").forEach((b, i) => (TABS[i][0] === tab.split("/")[0] ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -589,15 +596,16 @@ const render = act(async () => {
   m.dataset.tab = t;
   const sub = SUBS.find((x) => x[0] === t);
   m.replaceChildren(h("div", { class: ["radio", "files", "files/folder"].includes(t) ? "page broad" : "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back", onclick: up }, icon("back")), h("h1", {}, t === "files/folder" ? folderName() : sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat(Infinity).filter(Boolean)));
-  m.scrollTop = y || (t === "files" ? listTop : 0);
-  if (t === "files") listTop = 0;
+  const list = t === "files" || t === "dsp";
+  m.scrollTop = y || (list ? listTop : 0);
+  if (list) listTop = 0;
 });
 function up() {
   const at = folder.split("/");
   if (tab === "files/folder" && !fromList && at.length > (at[0] === "usb" ? 2 : 1)) { folder = at.slice(0, -1).join("/"); $("#main").dataset.tab = ""; return render(); }
   const y = listTop; go(tab.split("/")[0]); listTop = y;
 }
-function go(t) { listTop = 0; if (t === "files/folder" && !folder) t = "files"; if (t === "radio/station" && !stationUrl) t = "radio"; if (!t.startsWith("radio")) arranging = false; tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
+function go(t) { listTop = 0; if (t === "files/folder" && !folder) t = "files"; if (t === "radio/station" && !stationUrl) t = "radio"; if (t === "dsp/filter" && !irName) t = "dsp"; if (!t.startsWith("radio")) arranging = false; tab = t; seq++; hatDraft = null; oskHide(); if (t === "player") { $("#main").dataset.tab = ""; } history.replaceState(null, "", "#" + t); render(); }
 $("#nav").append(...TABS.map(([id, label, ic]) => h("button", { onclick: () => go(id) }, icon(ic), label)));
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== tab && [...TABS, ...SUBS].some((x) => x[0] === t)) go(t); });
 
@@ -653,5 +661,5 @@ if (kiosk) {
   }, 5000);
 }
 const start = location.hash.slice(1);
-if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = ["files/folder", "radio/station"].includes(start) ? start.split("/")[0] : start;
+if ([...TABS, ...SUBS].some((t) => t[0] === start)) tab = ["files/folder", "radio/station", "dsp/filter"].includes(start) ? start.split("/")[0] : start;
 render(); connect();
