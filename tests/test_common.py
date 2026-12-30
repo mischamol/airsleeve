@@ -37,6 +37,39 @@ class Tests(unittest.TestCase):
         with self.assertRaises(c.Invalid):
             c.check(self.v(convolution_enabled=True), irs)
 
+    def test_measure(self):
+        rate, n = 1000, 4000
+        for peak, delay in [(0, 0.0), (1, 0.0), (500, 0.5)]:
+            ch = [0.0] * n
+            ch[peak] = 1.0
+            ch[peak + 700] = 0.001
+            ch[-1] = 1e-7                       # noise that does not matter
+            m = c.measure_samples([ch, ch], rate)
+            self.assertEqual(m["delay"], delay)
+            self.assertAlmostEqual(m["length"], (peak + 701) / rate, delta=0.011)
+            self.assertGreaterEqual(m["length"] * rate, peak + 701)
+        self.assertEqual(c.measure_samples([[0.0] * 1000], rate), {"length": 1.0, "delay": 0.0})
+
+    def test_tuned(self):
+        irs = [{"name": "a.wav", "rate": 44100, "channels": 2, "length": 0.4, "delay": 0.2}, {"name": "b.wav", "rate": 48000, "channels": 2, "length": 0.6, "delay": 0.0}]
+        v = self.v(convolution_enabled=True, ir_files=["a.wav", "b.wav"])
+        self.assertEqual((c.tuned(v, irs)["length"], c.tuned(v, irs)["total"]), (0.6, -0.2))
+        self.assertTrue(any("differ in latency" in w["text"] for w in c.check(v, irs)))
+        v["output_rate"] = "44100"
+        self.assertEqual((c.tuned(v, irs)["length"], c.tuned(v, irs)["total"]), (0.4, -0.2))
+        self.assertEqual(c.check(v, irs), [])
+        v["ir_manual"] = {"a.wav": {"offset": -0.1}}
+        v["audio_backend_latency_offset_in_seconds"] = 0.02
+        self.assertEqual((c.tuned(v, irs)["length"], c.tuned(v, irs)["total"]), (0.4, -0.08))
+        v["convolution_enabled"] = False
+        self.assertEqual(c.tuned(v, irs)["total"], 0.02)
+
+    def test_ir_manual(self):
+        self.assertEqual(c.validate("ir_manual", {"a.wav": {"length": 1, "offset": -0.25}, "b.wav": {}}), {"a.wav": {"length": 1.0, "offset": -0.25}})
+        for bad in ([], {"../x.wav": {}}, {"a.wav": {"length": 0}}, {"a.wav": {"offset": -2}}, {"a.wav": {"x": 1}}, {"a.wav": {"length": True}}, {"a.wav": {"length": float("nan")}}):
+            with self.assertRaises(c.Invalid, msg=repr(bad)):
+                c.validate("ir_manual", bad)
+
     def test_validate(self):
         for k, bad in [("name", "a\nb"), ("name", " "), ("convolution_gain", float("nan")), ("volume_mode", "x"), ("ir_files", ["../x.wav"]),
                        ("output_device", 'x"; y'), ("nope", 1), ("statistics", "yes"), ("session_timeout", True)]:

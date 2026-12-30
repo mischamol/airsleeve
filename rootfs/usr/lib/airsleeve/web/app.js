@@ -10,7 +10,7 @@ function h(tag, props = {}, ...kids) {
     else if (k in e && typeof v !== "string") e[k] = v;
     else if (v !== undefined && v !== null) e.setAttribute(k, v);
   }
-  e.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
+  e.append(...kids.flat(Infinity).filter((x) => x !== null && x !== undefined && x !== false));
   return e;
 }
 const ICONS = {
@@ -153,8 +153,9 @@ function buildPlayer() {
     pend = setTimeout(() => { last = performance.now(); send(u.vol.value); }, wait);
     rel = setTimeout(() => (dragging = false), 1200);
   };
+  const volBtn = (ic, label, by) => h("button", { class: "icon", "aria-label": label, onclick: () => { u.vol.value = Math.max(0, Math.min(100, +u.vol.value + by)); u.vol.oninput(); } }, icon(ic));
   u.root = h("div", { class: "player" }, u.art, h("div", { class: "now" }, h("div", {}, u.title, h("div", { class: "sub" }, u.artist, u.album)),
-    u.prog, h("div", { class: "ctl" }, u.shuffle, u.prev, u.play, u.next, u.loop), h("div", { class: "vol" }, icon("low"), u.vol, icon("high"), u.db), u.tech));
+    u.prog, h("div", { class: "ctl" }, u.shuffle, u.prev, u.play, u.next, u.loop), h("div", { class: "vol" }, volBtn("low", "Volume down", -5), u.vol, volBtn("high", "Volume up", 5), u.db), u.tech));
   $("#main").replaceChildren(u.root);
 }
 function tick() {
@@ -442,15 +443,25 @@ const pages = {
     // shairport-sync uses the first file with the right rate and channels, or else a mono one: show only what it really uses
     const clash = (a, b) => a.rate === b.rate && (a.channels === b.channels || a.channels === 1 || b.channels === 1), used = [];
     for (const i of v.ir_files.map((n) => irs.find((x) => x.name === n)).filter(Boolean).sort((a, b) => (a.channels === 1) - (b.channels === 1))) if (!used.some((x) => clash(x, i))) used.push(i);
+    // Measured when the file was added; what the user fills in goes first
+    const tune = (i) => {
+      const mine = v.ir_manual[i.name] || {}, set = (d) => { const all = { ...v.ir_manual, [i.name]: d }; if (!Object.keys(d).length) delete all[i.name]; return save({ ir_manual: all }); };
+      const line = (key, label, help, auto, unit, scale, min, max, step) => h("div", { class: "row" }, h("div", {}, h("label", { for: `${key}-${i.name}` }, label), h("small", {}, key in mine ? `Set by you. Measured: ${num(auto, unit)}.` : help)),
+        h("div", { class: "rng" }, h("input", { type: "number", id: `${key}-${i.name}`, value: String(+((mine[key] ?? auto / scale) * scale).toFixed(2)), min: String(min), max: String(max), step: String(step), onkeydown: (e) => e.key === "Enter" && e.target.blur(),
+          onchange: (e) => { const { [key]: _, ...rest } = mine; return set(e.target.value === "" ? rest : { ...rest, [key]: +e.target.value / scale }); } }), h("span", { class: "note" }, unit),
+          key in mine ? button("Automatic", () => { const { [key]: _, ...rest } = mine; return set(rest); }) : null));
+      return h("div", { class: "tune" }, line("length", "Filter length", "Automatic: the part of the file that matters.", i.length, "s", 1, 0.05, 10, 0.01),
+        line("offset", "Latency offset", i.delay ? "Automatic: this filter makes the sound later, so it starts earlier." : "Automatic: this filter does not delay the sound.", -Math.round(i.delay * 1e4) / 10 || 0, "ms", 1000, -1000, 1000, 0.1));
+    };
     const file = h("input", { type: "file", accept: ".wav,.flac,.aif,.aiff,.w64", hidden: true, onchange: act(async (e) => {
       const f = new FormData(); f.append("file", e.target.files[0]); await api("ir", "POST", f); toast("Impulse response added"); render(); }) });
     return [...warnings(),
       card("Convolution", F("convolution_enabled"), irs.length ? null : h("p", { class: "note" }, "Add an impulse response, such as a room correction from REW. Use a separate file for each sample rate (44.1 and 48 kHz)."),
         irs.length > 1 ? h("p", { class: "note" }, "One filter works at a time: the one for the sample rate that is playing. Choose one for each sample rate.") : null,
-        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return h("div", { class: "rng" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))} s`, true),
-          on ? null : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })); }),
+        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return [h("div", { class: "rng" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))} s`, true),
+          on ? null : button("Delete", async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } })), on ? tune(i) : null]; }),
         kiosk ? h("p", { class: "note" }, "Add files from a computer or phone.") : h("div", { class: "btns" }, file, button("Add impulse response", () => file.click())),
-        F("convolution_gain"), F("convolution_max_length_in_seconds"), F("convolution_thread_pool_size")),
+        F("convolution_gain"), F("convolution_thread_pool_size")),
       card("Loudness", v.volume_mode === "hardware" ? h("p", { class: "note" }, "Loudness only works with software volume. You are using hardware volume; change that under Settings > Output.") : [F("loudness_enabled"), F("loudness_reference_volume_db")])];
   },
   async "settings/screen"() {
@@ -577,7 +588,7 @@ const render = act(async () => {
   const m = $("#main"), y = m.dataset.tab === t ? m.scrollTop : 0;
   m.dataset.tab = t;
   const sub = SUBS.find((x) => x[0] === t);
-  m.replaceChildren(h("div", { class: ["radio", "files", "files/folder"].includes(t) ? "page broad" : "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back", onclick: up }, icon("back")), h("h1", {}, t === "files/folder" ? folderName() : sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat().filter(Boolean)));
+  m.replaceChildren(h("div", { class: ["radio", "files", "files/folder"].includes(t) ? "page broad" : "page" }, sub ? h("div", { class: "head" }, h("button", { class: "icon", "aria-label": "Back", onclick: up }, icon("back")), h("h1", {}, t === "files/folder" ? folderName() : sub[1])) : h("h1", {}, TABS.find((x) => x[0] === t)[1]), ...reminders(), ...kids.flat(Infinity).filter(Boolean)));
   m.scrollTop = y || (t === "files" ? listTop : 0);
   if (t === "files") listTop = 0;
 });
@@ -604,7 +615,6 @@ if (kiosk) {
     for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
     for (let i = 0; i < 20; i++) try { await api("screen", "POST", { ready: true }); break; } catch { await new Promise((r) => setTimeout(r, 500)); }
   })();
-  addEventListener("pointermove", (e) => document.body.classList.toggle("touch", e.pointerType !== "mouse"));
   addEventListener("contextmenu", (e) => e.preventDefault());
   const L = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"], Y = ["1234567890", "!@#$%^&*()", "-_=+[]{}/\\", ";:'\",.<>?|~`"];
   const type = (k) => {

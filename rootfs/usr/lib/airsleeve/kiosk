@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Shows the web GUI full screen with labwc and Chromium. All browser data stays in RAM."""
-import glob, os, re, subprocess, sys, time
+import glob, os, re, struct, subprocess, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
@@ -26,6 +26,25 @@ def connected():
     return sorted((o for o in out if not o.startswith("Writeback")), key=lambda o: not o.startswith("DSI"))
 
 
+def no_pointer():
+    """A cursor theme of one transparent dot, for labwc and Chromium. The names are those of the installed theme."""
+    d = f"{RT}/icons/airsleeve"
+    os.makedirs(f"{d}/cursors", exist_ok=True)
+    with open(f"{d}/index.theme", "w") as f:
+        f.write("[Icon Theme]\nName=airsleeve\n")
+    dots = [24, 32, 48, 64, 96]
+    data = struct.pack("<4sIII", b"Xcur", 16, 0x10000, len(dots))
+    for i, size in enumerate(dots):
+        data += struct.pack("<III", 0xFFFD0002, size, 16 + 12 * len(dots) + 40 * i)
+    for size in dots:
+        data += struct.pack("<10I", 36, 0xFFFD0002, size, 1, 1, 1, 0, 0, 0, 0)
+    names = {os.path.basename(p) for p in glob.glob("/usr/share/icons/*/cursors/*")} | {"default", "left_ptr", "pointer", "text", "grab", "grabbing", "wait", "progress"}
+    for n in names:
+        with open(f"{d}/cursors/{n}", "wb") as f:
+            f.write(data)
+    os.environ.update(XCURSOR_THEME="airsleeve", XCURSOR_PATH=f"{RT}/icons", XCURSOR_SIZE="24")
+
+
 def run():
     v = conf()
     while not (outs := connected()):  # no screen: start nothing, but wait for one to be connected
@@ -47,6 +66,7 @@ def run():
         import cover
         cover.run(want, v["kiosk_rotation"] in ("90", "270"))
         os._exit(0)
+    no_pointer()
     os.environ.update(XDG_CACHE_HOME=f"{RT}/cache", XDG_CONFIG_HOME=f"{RT}/config", KIOSK_OUTPUT=want, KIOSK_OFF=" ".join(o for o in outs if o != want),
                       KIOSK_TRANSFORM=v["kiosk_rotation"], KIOSK_SCALE=str(v["kiosk_scale"] / 100))
     os.execvp("labwc", ["labwc", "-C", f"{RT}/labwc", "-S", f"{os.path.abspath(__file__)} session"])

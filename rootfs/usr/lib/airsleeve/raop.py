@@ -23,8 +23,8 @@ def ntp(at=None):
 class Session(asyncio.DatagramProtocol):
     """One connection. Calls on_lost when shairport-sync ends it, for example because a phone takes over."""
 
-    def __init__(self, password, on_lost):
-        self.password, self.on_lost = password, on_lost
+    def __init__(self, password, on_lost, latency=LATENCY):
+        self.password, self.on_lost, self.latency = password, on_lost, latency
         self.seq, self.rtp = random.randrange(1 << 16), random.randrange(1 << 32)
         self.cseq, self.auth, self.closed, self.first = 0, None, False, True
         self.url = f"rtsp://127.0.0.1/{random.randrange(1 << 32)}"
@@ -120,8 +120,8 @@ class Session(asyncio.DatagramProtocol):
                     self.udp[0].sendto(b"\x80\xd6\x00\x01" + p, addr)
 
     def sync(self, at):
-        """Says that the next frame belongs to this moment, and is to be heard LATENCY later."""
-        self.udp[0].sendto(bytes([0x90 if self.first else 0x80, 0xD4, 0, 4]) + struct.pack(">I", (self.rtp - LATENCY) & 0xFFFFFFFF)
+        """Says that the next frame belongs to this moment, and is to be heard after our latency."""
+        self.udp[0].sendto(bytes([0x90 if self.first else 0x80, 0xD4, 0, 4]) + struct.pack(">I", (self.rtp - self.latency) & 0xFFFFFFFF)
                            + ntp(at) + struct.pack(">I", self.rtp), self.control)
 
     def send(self, pcm):

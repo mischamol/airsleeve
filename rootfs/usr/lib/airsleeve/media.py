@@ -292,6 +292,16 @@ class Radio(Source):
 
 
 # ---- Player ----
+def latency():
+    """In frames. shairport-sync plays earlier by the offset it was started with, for example because a filter makes the sound later;
+    send that much earlier, or it would be too late for the first of them."""
+    try:
+        offset = json.loads(c._read(f"{c.RUN}/applied")).get("offset", 0)
+    except ValueError:
+        offset = 0
+    return raop.LATENCY + int(max(0, -offset) * raop.RATE)
+
+
 class Player:
     def __init__(self):
         self.state, self.kind = "Stopped", None
@@ -301,6 +311,7 @@ class Player:
         self.station, self.info, self.art, self.quality = None, {}, None, ""
         self.start_pos, self.start_frame, self.frames = 0.0, 0, 0
         self.heard = None       # last title and picture of the station
+        self.latency = raop.LATENCY
         self.volume = None      # set while paused, for when it goes on
         self.error, self.version, self.changed = None, 0, asyncio.Event()
         self.task, self.lock, self.bad, self.detail = None, asyncio.Lock(), 0, None
@@ -321,7 +332,7 @@ class Player:
             return 0
         if self.state != "Playing":
             return self.start_pos
-        return max(0.0, self.start_pos + (self.frames - self.start_frame - raop.LATENCY) / raop.RATE)
+        return max(0.0, self.start_pos + (self.frames - self.start_frame - self.latency) / raop.RATE)
 
     def view(self):
         i = self.info
@@ -362,7 +373,7 @@ class Player:
                 if self.detail:
                     self.detail.cancel()
                 self.detail = asyncio.create_task(self._song_art(artist, title, image, fixed))
-        asyncio.get_running_loop().call_later((len(self.src.buf) / SECOND if self.src else 0) + raop.LATENCY / raop.RATE, show)
+        asyncio.get_running_loop().call_later((len(self.src.buf) / SECOND if self.src else 0) + self.latency / raop.RATE, show)
 
     async def _song_art(self, artist, title, image, fixed):
         """Cover of this song: sent by the station, or else looked up. Without one, the logo of the station."""
@@ -440,7 +451,7 @@ class Player:
             self.at = n
             self.src, self.next_src = self.next_src or self._open(), None
             self.start_pos, self.start_frame = 0.0, self.frames + len(out) // 4
-            self._describe(raop.LATENCY / raop.RATE)
+            self._describe(self.latency / raop.RATE)
         return out
 
     def _preload(self):
@@ -478,7 +489,7 @@ class Player:
             if self.kind == "radio":
                 self.say("The station cannot be reached")
             else:
-                await asyncio.sleep(raop.LATENCY / raop.RATE)       # let the last second be heard
+                await asyncio.sleep(self.latency / raop.RATE)       # let the last second be heard
         except Exception:
             log.exception("playing stopped")
         self.task = None
@@ -522,7 +533,8 @@ class Player:
             if self.session:
                 await self.session.flush()
             else:
-                s = raop.Session(c.load()["password"], self._lost)
+                self.latency = latency()
+                s = raop.Session(c.load()["password"], self._lost, self.latency)
                 try:
                     await s.open()
                 except raop.Refused:

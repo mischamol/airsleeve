@@ -662,7 +662,6 @@ async def get_settings(req):
 
 
 LIVE = {"convolution_enabled": ("ConvolutionEnabled", "b"), "convolution_gain": ("ConvolutionGain", "d"),
-        "convolution_max_length_in_seconds": ("ConvolutionMaximumLengthInSeconds", "d"),
         "loudness_enabled": ("LoudnessEnabled", "b"), "loudness_reference_volume_db": ("LoudnessThreshold", "d")}
 
 
@@ -681,6 +680,7 @@ async def change(d):
             new["mixer_control"] = next((m["id"] for m in await mixer(dev["card"]) if m.get("volume")), "") if dev else ""
         irs = c.ir_list()
         c.check(new, irs)
+        was, now = c.tuned(A.settings, irs), c.tuned(new, irs)
         changed = {k for k in new if new[k] != A.settings[k]}
         if not changed:
             return {"needs": [], **A.settings_view()}
@@ -692,6 +692,8 @@ async def change(d):
                 # Files and numbers first, then the switches.
                 if "ir_files" in changed:
                     await A.set_prop(SPS, "ConvolutionImpulseResponseFiles", "s", c.ir_setting(new))
+                if now["length"] != was["length"]:
+                    await A.set_prop(SPS, "ConvolutionMaximumLengthInSeconds", "d", now["length"])
                 for k in sorted(changed & LIVE.keys(), key=lambda k: k.endswith("enabled")):
                     name, sig = LIVE[k]
                     await A.set_prop(SPS, name, sig, new[k])
@@ -699,6 +701,7 @@ async def change(d):
                 log.info("live change failed: %s", e)
                 A.live_failed = A.applied_at()
                 restart = True
+        restart = restart or now["total"] != was["total"]       # shairport-sync only reads the offset when it starts
         screen = any(c.BY_KEY[k].get("scope") == "kiosk" for k in changed)
         if "kiosk_brightness" in changed:
             A.brightness()
@@ -871,6 +874,7 @@ async def add_ir(req):
         with open(tmp, "rb") as src, open(path, "wb") as dst:
             dst.write(src.read())
         os.chmod(path, 0o644)
+        await asyncio.to_thread(c.ir_list)      # measures it
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -886,6 +890,8 @@ async def del_ir(req):
         os.unlink(c.ir_path(name))
     except FileNotFoundError:
         pass
+    if name in A.settings["ir_manual"]:
+        await change({"ir_manual": {k: v for k, v in A.settings["ir_manual"].items() if k != name}})
     return ok(c.ir_list())
 
 
@@ -931,7 +937,7 @@ async def put_backup(req):
     await A.ask_media("GET", "/options")        # not reachable: stop before anything has changed
     notes, new = [], backup.settings(about, A.settings)
     filters = [f for (d, f), data in files.items() if d == "ir" and await asyncio.to_thread(backup.put, d, f, data)]
-    known = {i["name"] for i in c.ir_list()}
+    known = {i["name"] for i in await asyncio.to_thread(c.ir_list)}
     for f in set(filters) - known:      # not sound
         os.unlink(c.ir_path(f))
     new["ir_files"] = [n for n in new["ir_files"] if n in known]
@@ -1121,6 +1127,7 @@ async def display(req):
 async def start(app):
     global A
     A = App()
+    await asyncio.to_thread(c.ir_list)      # after an update: measures the filters that are there
     if not os.path.exists(f"{c.RUN}/kiosk.json"):  # keep it when only this server restarts: the screen still uses it
         A.write_kiosk()
     A.brightness()

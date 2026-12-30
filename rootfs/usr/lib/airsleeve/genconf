@@ -9,7 +9,7 @@ import common as c
 v = c.load()
 dev = c.resolve_device(v["output_device"], c.devices())
 applied = f"{c.RUN}/applied"  # lets the GUI see what still needs a restart
-c.write_atomic(applied, json.dumps({"state": c.restart_state(v), "device": dev and dev["id"]}), 0o640)
+c.write_atomic(applied, json.dumps({"state": c.restart_state(v), "device": dev and dev["id"], "offset": c.tuned(v)["total"]}), 0o640)
 if os.geteuid() == 0:
     os.chown(applied, 0, grp.getgrnam("airsleeve").gr_gid)
 if not dev:

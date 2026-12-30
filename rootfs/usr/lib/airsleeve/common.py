@@ -1,5 +1,5 @@
 """Shared core: settings schema, storage, audio devices and config generator."""
-import ctypes, hashlib, json, os, re, socket, tempfile
+import array, ctypes, hashlib, json, os, re, socket, tempfile
 
 STATE = os.environ.get("AIRSLEEVE_STATE", "/var/lib/airsleeve")
 RUN = os.environ.get("AIRSLEEVE_RUN", "/run/airsleeve")
@@ -56,8 +56,7 @@ SCHEMA = [
     S("ir_files", "dsp", "Impulse responses", "irlist", [], None, live=True),
     S("convolution_gain", "dsp", "Gain after filter", "float", -4.0, "dsp.convolution_gain", min=-60.0, max=18.0,
       step=0.5, unit="dB", live=True, help="Lower this if you hear distortion."),
-    S("convolution_max_length_in_seconds", "dsp", "Maximum filter length", "float", 1.0,
-      "dsp.convolution_max_length_in_seconds", min=0.05, max=10.0, step=0.05, unit="s", live=True),
+    S("ir_manual", "dsp", "Filter length and latency offset", "irmanual", {}, None, live=True),
     S("convolution_thread_pool_size", "dsp", "Processing threads", "int", 2, "dsp.convolution_thread_pool_size", min=1, max=4),
     S("loudness_enabled", "dsp", "Loudness", "yn", False, "dsp.loudness_enabled", live=True),
     S("loudness_reference_volume_db", "dsp", "Reference level", "float", -16.0, "dsp.loudness_reference_volume_db",
@@ -107,6 +106,7 @@ SCHEMA = [
     S("kiosk_brightness", "display", "Brightness", "int", 80, scope="ui", min=5, max=100, unit="%"),
 ]
 BY_KEY = {s["key"]: s for s in SCHEMA}
+IR_LIMITS = {"length": (0.05, 10.0), "offset": (-1.0, 1.0)}      # seconds; what shairport-sync accepts
 
 
 def validate(key, value):
@@ -142,6 +142,21 @@ def validate(key, value):
         for n in value:
             ir_path(n)
         return list(dict.fromkeys(value))
+    if k == "irmanual":     # what the user set for a filter, instead of what was measured
+        if not isinstance(value, dict) or len(value) > 64:
+            raise Invalid(f"{label}: invalid list")
+        out = {}
+        for n, d in value.items():
+            ir_path(n)
+            if not isinstance(d, dict) or not d.keys() <= IR_LIMITS.keys():
+                raise Invalid(f"{label}: invalid value")
+            for what, x in d.items():
+                low, high = IR_LIMITS[what]
+                if isinstance(x, bool) or not isinstance(x, (int, float)) or not low <= x <= high:
+                    raise Invalid(f"Filter {what}: must be between {low} and {high} seconds")
+            if d:
+                out[n] = {what: round(float(x), 4) for what, x in d.items()}
+        return out
     if not isinstance(value, str) or len(value) > s["max"] or re.search(r"[\x00-\x1f\x7f]", value):
         raise Invalid(f"{label}: invalid text (at most {s['max']} characters)")
     if key == "name" and not value.strip():
@@ -200,6 +215,7 @@ def save(values):
 def restart_state(v):
     """Fingerprint of everything shairport-sync only picks up when it restarts. genconf saves it at each start."""
     keep = {s["key"]: v[s["key"]] for s in SCHEMA if not s.get("live") and not s.get("scope")}
+    keep["audio_backend_latency_offset_in_seconds"] = tuned(v)["total"]
     h = hashlib.sha256(json.dumps([keep, socket.gethostname() if "%H" in v["name"] else ""], sort_keys=True).encode())
     for f in ("common.py", "genconf"):
         with open(f"{LIB}/{f}", "rb") as src:
@@ -243,14 +259,92 @@ def sound_info(path):
     return {"rate": i.samplerate, "channels": i.channels, "seconds": round(i.frames / max(i.samplerate, 1), 3)}
 
 
+def _measure(path):
+    """How much of a filter matters, and how much later it makes the sound: the place of its peak.
+    A linear-phase filter has its peak halfway, a minimum-phase filter at the start."""
+    lib = ctypes.CDLL("libsndfile.so.1")
+    lib.sf_open.restype = ctypes.c_void_p
+    lib.sf_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(_SFInfo)]
+    lib.sf_close.argtypes = [ctypes.c_void_p]
+    lib.sf_readf_float.restype = ctypes.c_int64
+    lib.sf_readf_float.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64]
+    i = _SFInfo()
+    h = lib.sf_open(path.encode(), 0x10, ctypes.byref(i))
+    if not h:
+        return None
+    n = min(i.frames, int(i.samplerate * IR_LIMITS["length"][1]))
+    buf = (ctypes.c_float * (n * i.channels))()
+    n = lib.sf_readf_float(h, buf, n)
+    lib.sf_close(h)
+    samples = array.array("f", bytes(buf))
+    return measure_samples([samples[c:n * i.channels:i.channels] for c in range(i.channels)], i.samplerate)
+
+
+def measure_samples(channels, rate):
+    power = [0.0] * len(channels[0])
+    for ch in channels:
+        power = [p + x * x for p, x in zip(power, ch)]
+    total = sum(power)
+    if not 0 < total < float("inf"):
+        return {"length": round(max(len(power) / rate, 0.05), 4), "delay": 0.0}
+    delay, last, rest = power.index(max(power)) / rate, len(power), 0.0
+    while last > 1 and rest + power[last - 1] < total * 1e-8:        # what is left out is 80 dB below the filter itself
+        last -= 1
+        rest += power[last]
+    return {"length": min(max(-(-last * 100 // rate) / 100, 0.05), IR_LIMITS["length"][1]), "delay": round(delay, 4) if delay >= 0.002 else 0.0}
+
+
+_measured = None
+
+
 def ir_list():
-    out = []
+    """The filters with what was measured. That is done once for each file, when it is uploaded, and kept in filters.json."""
+    global _measured
+    saved = f"{STATE}/filters.json"
+    if _measured is None:
+        try:
+            _measured = json.loads(_read(saved))
+        except ValueError:
+            _measured = {}
+    out, new = [], {}
     for n in sorted(os.listdir(IR_DIR)) if os.path.isdir(IR_DIR) else []:
-        if IR_NAME.fullmatch(n):
+        if not IR_NAME.fullmatch(n):
+            continue
+        st = os.stat(ir_path(n))
+        stamp, d = [st.st_size, st.st_mtime_ns], _measured.get(n)
+        if not isinstance(d, dict) or d.get("stamp") != stamp:
             info = sound_info(ir_path(n))
-            if info:
-                out.append({"name": n, **info})
+            d = {"stamp": stamp, "info": info and {**info, **(_measure(ir_path(n)) or {})}}
+        new[n] = d
+        if d["info"]:
+            out.append({"name": n, **d["info"]})
+    if new != _measured:
+        _measured = new
+        if os.path.isdir(STATE) and os.stat(STATE).st_uid == os.geteuid():      # not as root, for genconf
+            write_atomic(saved, json.dumps(new))
     return out
+
+
+def in_use(v, irs):
+    """The filters that can sound with these settings. As shairport-sync chooses: the first with the right rate and channels, or else a mono one."""
+    if not v["convolution_enabled"]:
+        return []
+    chosen, found = {}, {i["name"]: i for i in irs}
+    for i in sorted((found[n] for n in v["ir_files"] if n in found), key=lambda i: i["channels"] == 1):
+        if v["output_rate"] in ("auto", str(i["rate"])):
+            chosen.setdefault(i["rate"], i)
+    return [chosen[r] for r in sorted(chosen)]
+
+
+def tuned(v, irs=None):
+    """The filter length and latency offset for shairport-sync, which has one of each: from the filters in use, unless set by hand.
+    total also has the user's own offset, for example for a slow amplifier."""
+    used = in_use(v, ir_list() if irs is None else irs) if v["convolution_enabled"] else []
+    one = [{"length": i.get("length", 1.0), "offset": -i.get("delay", 0.0), **v["ir_manual"].get(i["name"], {})} for i in used]
+    low, high = IR_LIMITS["offset"]
+    offset = one[0]["offset"] if one else 0.0       # with several: that of the lowest rate, 44.1 kHz
+    return {"length": max((o["length"] for o in one), default=1.0), "offset": offset, "each": [o["offset"] for o in one],
+            "total": round(min(max(offset + v["audio_backend_latency_offset_in_seconds"], low), high), 4)}
 
 
 # ---- Audio devices ----------------------------------------------------------
@@ -343,6 +437,9 @@ def generate(v, device):
         conf["general"]["ignore_volume_control"] = '"yes"'
     if v["ir_files"]:
         conf["dsp"]["convolution_ir_files"] = _quote(ir_setting(v))
+    t = tuned(v)
+    conf["dsp"]["convolution_max_length_in_seconds"] = f"{t['length']:.4f}"
+    conf["general"]["audio_backend_latency_offset_in_seconds"] = f"{t['total']:.4f}"
     conf["metadata"] = {"enabled": '"yes"', "include_cover_art": '"yes"', "bitrate_stats_interval": "10.0",
                         "cover_art_cache_directory": '"/run/shairport-sync/art"',
                         "pipe_name": '"/run/shairport-sync/metadata"'}
@@ -388,6 +485,21 @@ def check(v, irs):
                 w["fix"] = {"output_rate": str(usable[-1])}
                 w["fix_label"] = "Fix output at " + khz(usable[-1])
             warn.append(w)
+        t, own = tuned(v, irs), v["audio_backend_latency_offset_in_seconds"]
+        for i in in_use(v, irs):
+            if v["ir_manual"].get(i["name"], {}).get("length", 10) <= i.get("delay", 0):
+                warn.append({"text": f"The length you set for {i['name']} cuts off its main part, so you hear little or nothing. It needs more than {i['delay']:g} s."})
+        if t["each"] and max(t["each"]) - min(t["each"]) > 0.005:
+            low = khz(in_use(v, irs)[0]["rate"])
+            warn.append({"text": f"Your filters differ in latency. The offset is that of the {low} filter, so at the other sample rate the sound is up to "
+                                 f"{round((max(t['each']) - min(t['each'])) * 1000)} ms off.",
+                         "fix": {"output_rate": str(in_use(v, irs)[0]["rate"])}, "fix_label": "Fix output at " + low})
+        if t["offset"] < 0 and own <= t["offset"] / 2:
+            warn.append({"text": f"The latency of the filter is now compensated automatically ({round(t['offset'] * 1000)} ms), on top of your own latency offset of "
+                                 f"{round(own * 1000)} ms under Settings > AirPlay. If you set that for the filter, change it to 0.",
+                         "fix": {"audio_backend_latency_offset_in_seconds": 0.0}, "fix_label": "Set my own offset to 0"})
+        if t["offset"] + own < IR_LIMITS["offset"][0]:
+            warn.append({"text": "This filter delays the sound by more than the second that can be compensated."})
     return warn
 
 
