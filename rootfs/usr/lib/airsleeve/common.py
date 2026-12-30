@@ -435,6 +435,8 @@ def generate(v, device):
         conf["alsa"]["mixer_device"] = _quote(f"hw:CARD={device['card']}")
     elif v["volume_mode"] == "fixed":
         conf["general"]["ignore_volume_control"] = '"yes"'
+    if v["output_channels"] == "2":     # let the sender make stereo: shairport-sync makes 5.1 and 7.1 7 to 10 dB quieter in the mix
+        conf["general"]["six_channel_mode"] = conf["general"]["eight_channel_mode"] = '"off"'
     if v["ir_files"]:
         conf["dsp"]["convolution_ir_files"] = _quote(ir_setting(v))
     t = tuned(v)

@@ -37,6 +37,8 @@ For DACs with their own volume control (such as the PCM51xx), you can set the vo
 
 Radio and files each have their own tab. The sound goes through shairport-sync, so volume, convolution and loudness work as they do with AirPlay. If someone starts AirPlay, it takes over and your music pauses.
 
+With stereo output, AirSleeve only accepts stereo over AirPlay, so the sender mixes surround sound down itself. shairport-sync would make it 7 to 10 dB quieter.
+
 **Radio.** Press **Find a station** to search the public list of [radio-browser.info](https://www.radio-browser.info), and the star to keep a station. Under **Add by address** you can enter the address of a stream or playlist yourself.
 
 Your stations show as a grid of logos. Press **Edit** to drag them into another order. Choose a station while editing to change its name or logo, or to remove it. A logo can be a picture from your phone or computer, or the address of one.
@@ -92,8 +94,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.7.tar.gz | tar xz
-sudo airsleeve-0.2.7/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.8.tar.gz | tar xz
+sudo airsleeve-0.2.8/install.sh
 ```
 
 ## Backup
@@ -130,14 +132,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.2.7.img.xz image/
+build/vm.sh pull out/airsleeve-0.2.8.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.2.7.img.xz
+python3 build/make-manifest.py image/airsleeve-0.2.8.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to make the bookmark icons and start screen again.

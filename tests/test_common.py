@@ -17,6 +17,8 @@ class Tests(unittest.TestCase):
         self.assertIn("convolution_gain = -4.0;", t)
         self.assertIn('output_rate = "auto";', t)
         self.assertIn("output_channels = 2;", t)
+        self.assertIn('six_channel_mode = "off";', t)
+        self.assertNotIn("six_channel_mode", c.generate(self.v(output_channels="6"), DAC))
         self.assertNotIn("volume_range_db", t)
         self.assertNotIn("run_this", t)
 
