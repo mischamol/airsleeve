@@ -887,7 +887,7 @@ async def search(q):
             except (ClientError, OSError, asyncio.TimeoutError, ValueError) as e:
                 log.info("station list: %s", e or type(e).__name__)
         else:
-            raise c.Invalid("The list of stations cannot be reached. Is the player connected to the internet?")
+            raise c.Invalid("The station directory cannot be reached. Is the player connected to the internet?")
     out, seen = [], set()
     for s in found:
         url = s.get("url_resolved") or s.get("url")

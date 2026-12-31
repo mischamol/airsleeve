@@ -62,6 +62,9 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .ctl [aria-pressed=true] { color: var(--accent); }
 .vol { display: flex; align-items: center; gap: 4px; } .vol .icon { flex: none; margin: 0 -8px; }
 .tune h2 { overflow-wrap: anywhere; } .tune input { width: 6em; }
+.menu { border-top: 1px solid var(--line); padding: 12px 0; } .menu summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 6px 20px; align-items: center; cursor: pointer; list-style: none; } .menu summary::-webkit-details-marker { display: none; } .menu summary small { display: block; color: var(--dim); font-size: 14px; }
+.menu .value { display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 8px 12px 8px 14px; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; } .menu .value span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .menu .value svg { width: 18px; height: 18px; transform: rotate(90deg); } .menu[open] .value svg { transform: rotate(-90deg); }
+.options { margin-top: 8px; padding: 0 14px; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; } .options > .ir:first-child { border-top: 0; }
 .rng.ir { gap: 0; border-top: 1px solid var(--line); } .ir .pick { flex: 1; min-width: 0; border-top: 0; } .ir .pick span { min-width: 0; overflow-wrap: anywhere; } .ir .dot { order: -1; } .ir > .icon { flex: none; color: var(--dim); } .ir > .icon:last-child { margin-right: -12px; }
 .vol output { flex: none; width: 4.6em; text-align: right; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tech { color: var(--dim); font-size: 13px; text-align: center; min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -159,5 +162,5 @@ body.touch, body.touch * { cursor: none !important; }
   .art { width: min(100%, 100vh - 48px); }
 }
 @media (orientation: landscape) and (max-height: 520px) { #osk { gap: 4px; padding: 6px; } #osk button { min-height: 40px; } .now { gap: 8px; } .ctl .big { width: 60px; height: 60px; } .now h1 { font-size: 25px; } }
-@media (max-width: 560px) { .row:not(.sw) { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .menu summary { grid-template-columns: minmax(0, 1fr); } .row:not(.sw) { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

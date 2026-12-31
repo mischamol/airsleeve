@@ -54,7 +54,7 @@ def wifi_connect(d):
     if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or re.search(r"[\x00-\x1f]", ssid):
         raise c.Invalid("Invalid network name")
     if pw and not re.fullmatch(r"[\x20-\x7e]{8,63}", pw):
-        raise c.Invalid("A wifi password has 8 to 63 characters")
+        raise c.Invalid("A Wi-Fi password must have 8 to 63 characters")
     if country and not re.fullmatch(r"[A-Z]{2}", country):
         raise c.Invalid("Invalid country code")
     # Keep a country set in Imager; without one, Pi OS keeps wifi blocked.

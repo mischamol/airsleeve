@@ -46,14 +46,14 @@ SCHEMA = [
     S("volume_range_db", "volume", "Volume range", "int", None, "general.volume_range_db", min=30, max=150, unit="dB",
       help="Empty: the control's full range."),
     S("volume_max_db", "volume", "Maximum volume", "float", None, "general.volume_max_db", min=-96.0, max=24.0, step=0.5,
-      unit="dB", help="Caps the loudest level. Empty: no limit."),
+      unit="dB", help="Limits the loudest level. Empty: no limit."),
     S("volume_control_combined_hardware_priority", "volume", "Attenuate in hardware first", "yn", False,
       "general.volume_control_combined_hardware_priority"),
     S("default_airplay_volume", "volume", "Initial volume", "float", -24.0, "general.default_airplay_volume",
       min=-30.0, max=0.0, step=0.5, unit="dB"),
 
     S("convolution_enabled", "dsp", "Convolution filter", "yn", False, "dsp.convolution_enabled", live=True),
-    S("ir_files", "dsp", "Impulse responses", "irlist", [], None, live=True),
+    S("ir_files", "dsp", "Filters", "irlist", [], None, live=True),
     S("convolution_gain", "dsp", "Gain after filter", "float", -4.0, "dsp.convolution_gain", min=-60.0, max=18.0,
       step=0.5, unit="dB", live=True, help="Lower this if you hear distortion."),
     S("ir_manual", "dsp", "Filter length and latency offset", "irmanual", {}, None, live=True),
@@ -105,7 +105,7 @@ SCHEMA = [
       help="When something plays and nobody touches the screen. 0 = never."),
     S("return_everywhere", "display", "Also on other screens", "yn", False, scope="ui",
       help="Phones, computers and other browsers that show this page."),
-    S("kiosk_blank_minutes", "display", "Turn screen off after", "int", 10, scope="ui", min=0, max=240, unit="min",
+    S("kiosk_blank_minutes", "display", "Turn off screen after", "int", 10, scope="ui", min=0, max=240, unit="min",
       help="When there is no touch and no music. 0 = never."),
     S("kiosk_brightness", "display", "Brightness", "int", 80, scope="ui", min=5, max=100, unit="%"),
 ]
@@ -240,7 +240,7 @@ IR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(wav|flac|aiff?|w64)", r
 
 def ir_path(name):
     if not isinstance(name, str) or not IR_NAME.fullmatch(name):
-        raise Invalid("Invalid file name for an impulse response")
+        raise Invalid("Invalid file name for a filter")
     return f"{IR_DIR}/{name}"
 
 
@@ -468,10 +468,10 @@ def check(v, irs):
     names = {i["name"] for i in irs}
     if v["convolution_enabled"]:
         if not v["ir_files"]:
-            raise Invalid("Choose an impulse response before turning on the convolution filter.")
+            raise Invalid("Choose a filter before turning on convolution.")
         missing = [n for n in v["ir_files"] if n not in names]
         if missing:
-            raise Invalid("Missing impulse response: " + ", ".join(missing))
+            raise Invalid("Missing filter: " + ", ".join(missing))
     if v["loudness_enabled"] and v["volume_mode"] == "hardware":
         raise Invalid("Loudness only works with software volume. Set the volume control to Software first.")
     if v["volume_mode"] == "hardware" and not re.fullmatch(r".+,\d+", v["mixer_control"]):
@@ -485,7 +485,7 @@ def check(v, irs):
         want = {44100, 48000} if v["output_rate"] == "auto" else {int(v["output_rate"])}
         if want - have:
             rates = " or ".join(khz(r) for r in sorted(want - have))
-            w = {"text": f"There is no matching impulse response for {rates}. The filter does nothing at that sample rate."}
+            w = {"text": f"There is no matching filter for {rates}. Sound at that sample rate is not filtered."}
             usable = sorted(r for r in have if str(r) in [o[0] for o in BY_KEY["output_rate"]["options"]])
             if usable:
                 w["fix"] = {"output_rate": str(usable[-1])}

@@ -858,7 +858,7 @@ async def add_ir(req):
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(part.filename)).lstrip("._-")
     path = c.ir_path(stem)
     if os.path.exists(path):
-        raise c.Invalid("An impulse response with this name already exists")
+        raise c.Invalid("A filter with this name already exists")
     tmp = f"{c.RUN}/upload-{os.urandom(4).hex()}"
     size = 0
     try:
@@ -885,7 +885,7 @@ async def add_ir(req):
 async def del_ir(req):
     name = req.match_info["name"]
     if name in A.settings["ir_files"]:
-        raise c.Invalid("This impulse response is still in use")
+        raise c.Invalid("This filter is still in use")
     try:
         os.unlink(c.ir_path(name))
     except FileNotFoundError:

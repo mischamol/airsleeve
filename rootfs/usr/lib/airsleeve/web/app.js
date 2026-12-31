@@ -217,7 +217,7 @@ const restartRow = (title, text, path, busy, done) => h("div", { class: "row sw"
 function powerMenu() {
   const d = $("#dialog"); if (d.open) return;
   const go = (path, busy) => act(async () => { d.close(); await restart({ path, busy }); });
-  d.replaceChildren(h("h2", {}, "Shut down or restart?"), h("p", {}, "Always shut down before you unplug the power. A restart takes about a minute."),
+  d.replaceChildren(h("h2", {}, "Shutdown or restart?"), h("p", {}, "Always use Shutdown before you unplug the power. A restart takes about a minute."),
     h("div", { class: "choices" }, h("button", { class: "danger", onclick: go("poweroff", "Shutting down…") }, icon("power"), "Shutdown"),
       h("button", { onclick: go("reboot", "Restarting…") }, icon("restart"), "Restart"), h("button", { autofocus: true, onclick: () => d.close() }, "Cancel")));
   d.classList.add("power");
@@ -318,7 +318,7 @@ function draggable(grid, done) {
 let arranging = false, stationUrl = "";
 const when = (s) => new Date(s * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let scan = null;
-const scanText = () => scan.total ? `${scan.place}: cover ${scan.done} of ${scan.total}` : `${scan.place || "Looking for music"}: ${scan.count || 0} albums`;
+const scanText = () => scan.total ? `${scan.place}: cover ${scan.done} of ${scan.total}` : `${scan.place || "Looking for music"}: ${scan.count || 0} album${scan.count === 1 ? "" : "s"}`;
 setInterval(async () => {
   if (!["files", "settings/music"].includes(tab) || !scan?.scanning || document.hidden) return;
   try {
@@ -360,7 +360,7 @@ const pages = {
     const filter = () => {
       const w = wanted.toLowerCase().split(/\s+/).filter(Boolean); let n = 0;
       for (const [text, t] of tiles) { t.hidden = !w.every((x) => text.includes(x)); n += !t.hidden; }
-      count.textContent = all?.scanning ? scanText() : w.length ? `${n} of ${list.length} albums` : `${list.length} album${list.length === 1 ? "" : "s"}` + (all?.at ? `, scanned ${when(all.at)}` : "");
+      count.textContent = all?.scanning ? scanText() : w.length ? `${n} of ${list.length} album${list.length === 1 ? "" : "s"}` : `${list.length} album${list.length === 1 ? "" : "s"}` + (all?.at ? `, scanned ${when(all.at)}` : "");
     };
     const q = h("input", { type: "search", "aria-label": "Search albums", placeholder: "Search album or artist", value: wanted, autocomplete: "off", maxLength: 60, oninput: (e) => { wanted = e.target.value; filter(); } });
     filter();
@@ -378,11 +378,11 @@ const pages = {
       const f = new FormData(); f.append("file", e.target.files[0]); await api("music/stations/logo?url=" + encodeURIComponent(s.url), "POST", f); toast("Logo added"); render(); }) });
     const from = h("input", { type: "text", id: "st-logo", maxLength: 1000, autocomplete: "off", autocapitalize: "none", placeholder: "https://" });
     const move = (d) => act(async () => { const urls = st.map((x) => x.url); urls.splice(i + d, 0, ...urls.splice(i, 1)); await api("music/stations/order", "POST", { urls }); await render(); });
-    return [h("div", { class: "album" }, logoOf(s), h("div", {}, h("h2", {}, s.name), h("p", { class: "note" }, s.info), h("p", { class: "note" }, `Number ${i + 1} of ${st.length}`),
+    return [h("div", { class: "album" }, logoOf(s), h("div", {}, h("h2", {}, s.name), h("p", { class: "note" }, s.info), h("p", { class: "note" }, `Station ${i + 1} of ${st.length}`),
         h("div", { class: "btns" }, h("button", { disabled: i === 0, onclick: move(-1) }, "Move forward"), h("button", { disabled: i === st.length - 1, onclick: move(1) }, "Move back")))),
       card("Name", h("div", { class: "row full" }, h("input", { type: "text", "aria-label": "Name", value: s.name, maxLength: 100, autocomplete: "off", onkeydown: (e) => e.key === "Enter" && e.target.blur(), onchange: act(async (e) => { await api("music/stations/rename", "POST", { url: s.url, name: e.target.value }); toast("Saved"); render(); }) }))),
       card("Logo", kiosk ? h("p", { class: "note" }, "Choose a picture from a computer or phone, or enter its address here.") : h("div", { class: "btns" }, file, button("Choose a picture", () => file.click(), "primary"), s.logo ? button("Remove logo", async () => { await api("music/stations/logo?url=" + encodeURIComponent(s.url), "POST", {}); render(); }) : null),
-        h("div", { class: "row" }, h("div", {}, h("label", { for: "st-logo" }, "Address of a picture")), h("div", { class: "rng" }, from, button("Get", async () => { toast("Getting the picture…"); await api(`music/stations/logo?url=${encodeURIComponent(s.url)}&from=${encodeURIComponent(from.value.trim())}`, "POST", {}); toast("Logo added"); render(); })))),
+        h("div", { class: "row" }, h("div", {}, h("label", { for: "st-logo" }, "Picture address")), h("div", { class: "rng" }, from, button("Get", async () => { toast("Getting the picture…"); await api(`music/stations/logo?url=${encodeURIComponent(s.url)}&from=${encodeURIComponent(from.value.trim())}`, "POST", {}); toast("Logo added"); render(); })))),
       h("div", { class: "btns" }, button("Remove station", async () => { if (await ask("Remove station?", s.name, "Remove")) { await api("music/stations/remove", "POST", { url: s.url }); go("radio"); } }, "danger"))];
   },
   async "radio/search"() {
@@ -422,10 +422,10 @@ const pages = {
         : h("p", { class: "note" }, "Connect a USB disk, or add a network share below.")) : null,
       b?.places.length ? card("Folders", b.places.map((p) => entry(p.kind === "usb" ? "disk" : "network", p.name, p.kind === "usb" ? "USB" : b.nas, () => openFolder(p.path)))) : null,
       card("Network share", F("nas-server", "Server", "Name or IP address, such as nas.local", s.server), F("nas-share", "Share", "Such as music, or music/albums", s.share),
-      F("nas-user", "User name", "Leave empty if none is needed.", s.user), F("nas-password", "Password", "", "", "password"),
+      F("nas-user", "Username", "Leave empty if none is needed.", s.user), F("nas-password", "Password", "", "", "password"),
       h("div", { class: "btns" }, button("Connect", async () => { toast("Connecting…"); const v = (k) => $("#nas-" + k).value; await api("share/save", "POST", { server: v("server").trim(), share: v("share").trim(), user: v("user").trim(), password: v("password") }); toast("Connected"); go("files"); }, "primary"),
         s.server ? button("Remove", async () => { if (await ask("Remove the network share?", "Your files stay where they are.", "Remove")) { await api("share/forget", "POST", {}); render(); } }) : null)),
-      h("p", { class: "note" }, "Music on your NAS or computer, over Windows sharing (SMB). AirSleeve only reads your files and never changes them. Use an account that may only read.")];
+      h("p", { class: "note" }, "Music on your NAS or computer, through Windows file sharing (SMB). AirSleeve only reads your files and never changes them. Use a read-only account.")];
   },
   async settings() {
     const v = await api("system");
@@ -441,7 +441,7 @@ const pages = {
     const missing = v.output_device !== "auto" && !a.devices.some((d) => d.id === v.output_device);
     const eeprom = [a.eeprom.vendor, a.eeprom.product].filter(Boolean).join(" ");
     const hw = a.mixer.filter((m) => m.volume);
-    const PN = { slave: "Pi as clock master (slave)", leds_off: "LEDs off", auto_mute: "Auto mute", mute_ext_ctl: "External mute control", auto_mute_amp: "Auto-mute amplifier", unmute_amp: "Amplifier always on", glb_mclk: "Global MCLK" };
+    const PN = { slave: "Raspberry Pi as clock master", leds_off: "LEDs off", auto_mute: "Auto-mute", mute_ext_ctl: "External mute control", auto_mute_amp: "Auto-mute amplifier", unmute_amp: "Amplifier always on", glb_mclk: "Global MCLK" };
     return [
       ...warnings(),
       card("Audio output", h("div", { role: "radiogroup", "aria-label": "Audio output" },
@@ -469,14 +469,25 @@ const pages = {
     const clash = (a, b) => a.rate === b.rate && (a.channels === b.channels || a.channels === 1 || b.channels === 1), used = [];
     for (const i of v.ir_files.map((n) => irs.find((x) => x.name === n)).filter(Boolean).sort((a, b) => (a.channels === 1) - (b.channels === 1))) if (!used.some((x) => clash(x, i))) used.push(i);
     const file = h("input", { type: "file", accept: ".wav,.flac,.aif,.aiff,.w64", hidden: true, onchange: act(async (e) => {
-      const f = new FormData(); f.append("file", e.target.files[0]); await api("ir", "POST", f); toast("Impulse response added"); render(); }) });
+      const f = new FormData(); f.append("file", e.target.files[0]); const now = await api("ir", "POST", f); now.filter((x) => !irs.some((y) => y.name === x.name)).forEach((x) => irOpen.add(x.rate)); toast("Filter added"); render(); }) });
+    const fixed = v.output_rate === "auto" ? 0 : +v.output_rate;
+    // A menu for each sample rate: the filter in use, and under it all filters for that rate
+    const choose = (rate, i) => { const left = used.filter((x) => x.rate !== rate).concat(i || []).map((x) => x.name); irOpen.delete(rate); return save({ ir_files: left, ...(left.length ? {} : { convolution_enabled: false }) }); };
+    const line = (i, on) => h("div", { class: "rng ir" }, pick(on, () => choose(i.rate, i), i.name, `${i.channels === 1 ? "Mono" : i.channels === 2 ? "Stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))}\u00a0s${v.ir_manual[i.name] ? " · adjusted by you" : ""}`),
+      h("button", { class: "icon", title: "Edit", "aria-label": `Edit ${i.name}`, onclick: () => { const y = $("#main").scrollTop; irName = i.name; go("dsp/filter"); listTop = y; } }, icon("edit")),
+      h("button", { class: "icon", title: on ? "In use: choose another filter first" : "Delete", "aria-label": `Delete ${i.name}`, disabled: on, onclick: act(async () => { if (await ask("Delete filter?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } }) }, icon("trash")));
+    const menu = (rate) => {
+      const list = irs.filter((i) => i.rate === rate), cur = used.filter((i) => i.rate === rate), khz = `${num(rate / 1000)} kHz`;
+      const d = h("details", { class: "menu", open: irOpen.has(rate), ontoggle: () => (d.open ? irOpen.add(rate) : irOpen.delete(rate)) },
+        h("summary", {}, h("span", {}, `Filter for ${khz}`, fixed && fixed !== rate ? h("small", {}, `Not used: the output is fixed at ${num(fixed / 1000)} kHz.`) : null),
+          h("span", { class: "value" }, h("span", {}, cur.map((i) => i.name).join(", ") || "No filter"), icon("go"))),
+        h("div", { class: "options" }, list.length ? [h("div", { class: "rng ir" }, pick(!cur.length, () => choose(rate), "No filter")), list.map((i) => line(i, cur.includes(i)))] : h("p", { class: "note" }, `You have no filters for ${khz} yet.`)));
+      return d;
+    };
     return [...warnings(),
-      card("Convolution", F("convolution_enabled"), irs.length ? null : h("p", { class: "note" }, "Add an impulse response, such as a room correction from REW. Use a separate file for each sample rate (44.1 and 48 kHz)."),
-        irs.length > 1 ? h("p", { class: "note" }, "One filter works at a time: the one for the sample rate that is playing. Choose one for each sample rate.") : null,
-        [...irs].sort((a, b) => a.rate - b.rate).map((i) => { const on = used.includes(i); return h("div", { class: "rng ir" }, pick(on, () => save({ ir_files: used.filter((x) => on ? x !== i : !clash(x, i)).concat(on ? [] : i).map((x) => x.name) }), i.name, `${num(i.rate / 1000)} kHz · ${i.channels === 1 ? "mono" : i.channels === 2 ? "stereo" : i.channels + " channels"} · ${num(i.seconds.toFixed(2))}\u00a0s${v.ir_manual[i.name] ? " · adjusted by you" : ""}`, true),
-          h("button", { class: "icon", title: "Edit", "aria-label": `Edit ${i.name}`, onclick: () => { const y = $("#main").scrollTop; irName = i.name; go("dsp/filter"); listTop = y; } }, icon("edit")),
-          h("button", { class: "icon", title: on ? "In use: turn this filter off to delete it" : "Delete", "aria-label": `Delete ${i.name}`, disabled: on, onclick: act(async () => { if (await ask("Delete impulse response?", i.name, "Delete")) { if (v.ir_files.includes(i.name)) await save({ ir_files: used.map((x) => x.name) }); await api("ir/" + encodeURIComponent(i.name), "DELETE"); render(); } }) }, icon("trash"))); }),
-        kiosk ? h("p", { class: "note" }, "Add files from a computer or phone.") : h("div", { class: "btns" }, file, button("Add impulse response", () => file.click())),
+      card("Convolution", F("convolution_enabled"), h("p", { class: "note" }, irs.length ? "Choose a filter for each sample rate. AirSleeve uses the one that matches what is playing." : "Add an impulse response as a filter, such as a room correction from REW. Use a separate file for each sample rate (44.1 and 48 kHz)."),
+        [...new Set([44100, 48000, ...irs.map((i) => i.rate)])].sort((a, b) => a - b).map(menu),
+        kiosk ? h("p", { class: "note" }, "Add filters from a computer or phone.") : h("div", { class: "btns" }, file, button("Add a filter", () => file.click())),
         F("convolution_gain"), F("convolution_thread_pool_size")),
       card("Loudness", v.volume_mode === "hardware" ? h("p", { class: "note" }, "Loudness only works with software volume. You are using hardware volume; change that under Settings > Output.") : [F("loudness_enabled"), F("loudness_reference_volume_db")])];
   },
@@ -490,7 +501,7 @@ const pages = {
         onchange: (e) => { const { [key]: _, ...rest } = mine; return set(e.target.value === "" ? rest : { ...rest, [key]: +e.target.value / scale }); } }), h("span", { class: "note" }, unit),
         key in mine ? button("Automatic", () => { const { [key]: _, ...rest } = mine; return set(rest); }) : null));
     const c = card(i.name, line("length", "Filter length", "Automatic: the part of the file that matters.", i.length, "s", 1, 0.05, 10, 0.01),
-      line("offset", "Latency offset", i.delay ? "Automatic: this filter makes the sound later, so it starts earlier." : "Automatic: this filter does not delay the sound.", -Math.round(i.delay * 1e4) / 10 || 0, "ms", 1000, -1000, 1000, 0.1),
+      line("offset", "Latency offset", i.delay ? "Automatic: this filter delays the sound, so playback starts earlier." : "Automatic: this filter does not delay the sound.", -Math.round(i.delay * 1e4) / 10 || 0, "ms", 1000, -1000, 1000, 0.1),
       h("p", { class: "note" }, "AirSleeve looks for the highest peak in the filter. The time from the start of the file to that peak is the delay, and AirPlay starts exactly that much earlier. ",
         i.delay ? `In this filter the peak is at ${num(Math.round(i.delay * 1e4) / 10, "ms")}.` : "In this filter the peak is within 2 ms of the start, so nothing needs to be corrected."));
     c.classList.add("tune");
@@ -513,9 +524,9 @@ const pages = {
     const [s, w] = await Promise.all([api("system"), api("wifi")]);
     return [card("Hostname", h("div", { class: "row" }, h("div", {}, h("label", { for: "host" }, "Hostname"), h("small", {}, `Available at http://${s.hostname}.local`)),
       h("input", { type: "text", id: "host", value: s.hostname, maxLength: 32, autocapitalize: "none", onkeydown: (e) => e.key === "Enter" && e.target.blur(), onchange: act(async (e) => { const n = e.target.value.trim().toLowerCase(); const r = await api("system/hostname", "POST", { name: n }); toast(`Now available at http://${n}.local`); render(); await askRestart(r.needs); }) }))),
-    card("Wifi", w.present ? [w.networks.map((n) => pick(n.active, () => (n.active ? null : join(n)), n.ssid, n.active ? "Connected" : `${n.signal}% signal${n.secure ? "" : " · open"}`)),
+    card("Wi-Fi", w.present ? [w.networks.map((n) => pick(n.active, () => (n.active ? null : join(n)), n.ssid, n.active ? "Connected" : `${n.signal}% signal${n.secure ? "" : " · open"}`)),
       h("div", { class: "btns" }, button("Scan for networks", async () => { toast("Scanning…"); await api("wifi?scan=1"); render(); }),
-        w.saved.map((c) => button(`Forget ${c.name}`, async () => { if (await ask("Forget network?", c.name, "Forget")) { await api("wifi/forget", "POST", { uuid: c.uuid }); render(); } })))] : h("p", { class: "note" }, "No wifi adapter found."))];
+        w.saved.map((c) => button(`Forget ${c.name}`, async () => { if (await ask("Forget network?", c.name, "Forget")) { await api("wifi/forget", "POST", { uuid: c.uuid }); render(); } })))] : h("p", { class: "note" }, "No Wi-Fi adapter found."))];
   },
   async "settings/updates"() {
     const u = await api("update"), busy = working(u), found = u.steps.filter((s) => s.available).length;
@@ -533,14 +544,14 @@ const pages = {
   async "settings/backup"() {
     const file = h("input", { type: "file", accept: ".zip,application/zip", hidden: true, onchange: act(async (e) => {
       const f = e.target.files[0]; e.target.value = "";
-      if (!f || !(await ask("Put back this backup?", `${f.name}. Your settings and radio stations are replaced by those in the backup. Covers, logos and filters are added; the ones you have now stay.`, "Put back"))) return;
-      const d = new FormData(); d.append("file", f); toast("Putting back the backup…");
-      const r = await api("backup", "POST", d); restored = r.notes; toast("Backup put back"); await render(); await askRestart(r.needs); }) });
+      if (!f || !(await ask("Restore this backup?", `${f.name}. Your settings and radio stations are replaced by those in the backup. Covers, logos and filters are added; the ones you have now stay.`, "Restore"))) return;
+      const d = new FormData(); d.append("file", f); toast("Restoring the backup…");
+      const r = await api("backup", "POST", d); restored = r.notes; toast("Backup restored"); await render(); await askRestart(r.needs); }) });
     return [restored.length ? card("Still to do", restored.map((n) => h("p", { class: "note" }, n))) : null,
-      kiosk ? h("p", { class: "note" }, "Open this page on a computer or phone to download or put back a backup.") : card("Backup",
+      kiosk ? h("p", { class: "note" }, "Open this page on a computer or phone to download or restore a backup.") : card("Backup",
         h("p", { class: "note" }, "One file with your settings, HAT, radio stations and their order, logos, your own covers and convolution filters."),
-        h("div", { class: "btns" }, button("Download backup", () => { toast("Making the backup…"); const a = h("a", { href: "/api/backup", download: "" }); document.body.append(a); a.click(); a.remove(); }, "primary"), file, button("Put back a backup", () => file.click()))),
-      h("p", { class: "note" }, "Not in the backup: passwords, wifi, the hostname, the levels of the DAC, and your music. The list of albums is made again by scanning.")];
+        h("div", { class: "btns" }, button("Download backup", () => { toast("Making the backup…"); const a = h("a", { href: "/api/backup", download: "" }); document.body.append(a); a.click(); a.remove(); }, "primary"), file, button("Restore a backup", () => file.click()))),
+      h("p", { class: "note" }, "Not included: passwords, Wi-Fi, the hostname, the DAC levels and your music. The album list is rebuilt by scanning.")];
   },
   async "settings/status"() {
     const s = await api("system");
@@ -549,7 +560,7 @@ const pages = {
       "Uptime": s.uptime > 86400 ? Math.floor(s.uptime / 86400) + " days" : s.uptime > 3600 ? Math.floor(s.uptime / 3600) + " h" : Math.floor(s.uptime / 60) + " min", "Written since boot": s.written !== null && size(s.written) };
     const log = h("pre", { hidden: true });
     return [card("Status", h("dl", {}, Object.entries(rows).filter(([, x]) => x).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)]))),
-      card("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Screen"], ["music", "Music"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log)];
+      card("Log", h("div", { class: "btns" }, [["airplay", "AirPlay"], ["gui", "GUI"], ["kiosk", "Display"], ["music", "Music"], ["update", "Update"], ["", "All"]].map(([u, t]) => button(t, async () => { log.textContent = (await api("logs?unit=" + u)) || "Empty"; log.hidden = false; log.scrollTop = log.scrollHeight; }))), log)];
   },
 };
 let restored = [];      // what is left to do after putting back a backup
@@ -589,7 +600,7 @@ setInterval(async () => {
 }, 1200);
 async function join(n) {
   let pw = "";
-  if (n.secure) { pw = await ask(`Connect to ${n.ssid}`, "", "Connect", h("input", { type: "password", autocomplete: "off", "aria-label": "Wifi password", placeholder: "Password" })); if (pw === null) return; }
+  if (n.secure) { pw = await ask(`Connect to ${n.ssid}`, "", "Connect", h("input", { type: "password", autocomplete: "off", "aria-label": "Wi-Fi password", placeholder: "Password" })); if (pw === null) return; }
   toast("Connecting…");
   try { await api("wifi/connect", "POST", { ssid: n.ssid, password: pw }); toast("Connected to " + n.ssid); } finally { render(); }
 }
@@ -599,10 +610,10 @@ const TABS = [["player", "Player", "note"], ["radio", "Radio", "radio"], ["files
 const SUBS = [["settings/output", "Output", "output", "Audio device, HAT and volume"], ["settings/airplay", "AirPlay", "airplay", "Name, password and protocol"],
   ["settings/music", "Radio and files", "music", "Radio covers, album scan and network share"],
   ["settings/display", "Display", "screen", "Local screen, scaling and sleep"], ["settings/network", "Network", "network", ""],
-  ["settings/backup", "Backup", "backup", "Download your settings, or put them back"],
+  ["settings/backup", "Backup", "backup", "Download or restore your settings"],
   ["settings/updates", "Updates", "update", "Raspberry Pi OS, AirSleeve and shairport-sync"], ["settings/status", "Status and log", "status", ""], ["radio/search", "Find a station"], ["radio/station", "Edit station"], ["files/folder", "Files"], ["dsp/filter", "Filter settings"]];
 const isPage = (t) => t === "player" || Object.hasOwn(pages, t);
-let irName = "";     // the filter on that page
+let irName = "", irOpen = new Set();     // the filter on that page
 let seq = 0;
 const render = act(async () => {
   document.querySelectorAll("nav button").forEach((b, i) => (TABS[i][0] === tab.split("/")[0] ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));

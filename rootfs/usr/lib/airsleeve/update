@@ -152,7 +152,7 @@ def hold_services(on):
 
 
 def os_install():
-    note("os", "Getting the package lists.", progress=0.02)
+    note("os", "Downloading the package lists.", progress=0.02)
     os_lists()  # they were not kept after the check
     total, done = len(os_packages()), set()
     if not total:
@@ -179,7 +179,7 @@ def os_install():
     if done:  # libraries and the kernel are only replaced everywhere after a restart
         open(f"{RUN}/reboot", "w").close()
     if rc:
-        raise Failed("Installing packages failed. See the update log.")
+        raise Failed("Installing the packages failed. See the update log.")
     return f"{total} package{'s' if total != 1 else ''} updated."
 
 
@@ -206,7 +206,7 @@ def airsleeve_install():
         raise Failed("Could not download the new version.")
     note("airsleeve", f"Installing version {v}.", progress=0.5)
     if follow(["bash", f"{src}/airsleeve-{v}/install.sh", "--no-restart"], lambda line: None):
-        raise Failed("Installing failed. See the update log.")
+        raise Failed("The installation failed. See the update log.")
     shutil.rmtree(src)
     return f"Version {v} is installed."
 
@@ -239,7 +239,7 @@ def shairport_install():
         elif line.startswith("! "):
             why.append(line[2:])
     if follow([f"{LIB}/build-shairport", s["latest"], s["nqptp"]], seen):
-        raise Failed((why or ["Building failed. See the update log."])[-1])
+        raise Failed((why or ["The build failed. See the update log."])[-1])
     return f"Version {s['latest']} is ready. Restart AirPlay to use it."
 
 
