@@ -66,7 +66,7 @@ systemctl set-default -q multi-user.target
 # Off: periodic writers and services a player does not need
 # (masked, because systemd re-enables disabled services on first boot)
 systemctl mask -q userconfig.service bluetooth.service udisks2.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
-  e2scrub_all.timer e2scrub_reap.service \
+  e2scrub_all.timer e2scrub_reap.service cron.service \
   systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service  # NetworkManager handles the network
 # Hostname (Imager can override it)
 echo airsleeve > /etc/hostname; sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tairsleeve/' /etc/hosts

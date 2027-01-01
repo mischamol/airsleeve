@@ -22,6 +22,14 @@ udevadm trigger --action=add --subsystem-match=block --property-match=ID_BUS=usb
 # While it plays, the media service goes on with the old version and restarts itself afterwards.
 systemctl enable -q --now airsleeve-media airsleeve-goodbye
 systemctl enable -q airsleeve-splash
+# The standard cron jobs do nothing, because systemd timers do that work. Cron stays on if the user added a job.
+own_jobs() {
+  [ -z "$(ls -A /var/spool/cron/crontabs 2>/dev/null)" ] || return 0
+  ! dpkg -V cron cron-daemon-common 2>/dev/null | grep -q ' /etc/cron' || return 0
+  local f; for f in /etc/cron.{d,hourly,daily,weekly,monthly}/*; do [ ! -e "$f" ] || dpkg -S "$f" >/dev/null 2>&1 || return 0; done
+  return 1
+}
+own_jobs || systemctl mask -q --now cron.service || true
 # No rainbow picture before our own logo
 B=/boot/firmware/config.txt; [ ! -f $B ] || grep -q '^disable_splash=' $B || { cp $B $B.new; printf '\n[all]\ndisable_splash=1\n' >> $B.new; sync; mv $B.new $B; }
 if [ "${1:-}" = --no-restart ]; then

@@ -83,6 +83,17 @@ AirSleeve measures each filter when you upload it, and sets two things from the 
 
 You can change both for each filter with the pencil next to it in the menu, and go back with **Automatic**. The offset under **Settings > AirPlay** is added to it; use that one for a slow amplifier, for example. shairport-sync has one offset for all sample rates, so if your 44.1 and 48 kHz filters differ, that of the 44.1 kHz filter is used.
 
+## How the sound travels
+
+<img src="docs/architecture.svg" width="680" alt="Radio and your own files go through FFmpeg and raop.py to shairport-sync, and AirPlay devices go there directly. In shairport-sync, all sound is resampled when needed, then goes through convolution, loudness and volume to the HAT or DAC.">
+
+- Sources are never mixed. If someone starts AirPlay, your radio or file pauses.
+- `raop.py` is part of AirSleeve. It sends radio and files to shairport-sync on the same Raspberry Pi, as an AirPlay device would.
+- Resampling comes before convolution, so a filter must match the sample rate of the output, not that of the source.
+- With hardware volume, the DAC sets the volume and loudness does not work.
+
+Not shown, because no sound passes through them: the web interface, and nqptp, which keeps the clocks in sync for AirPlay 2.
+
 ## Updating
 
 Go to **Settings > Updates** and press **Check for updates**, then the update button. Only the parts with a new version are updated, in this order, with a progress bar and the last lines of output:
@@ -96,8 +107,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.12.tar.gz | tar xz
-sudo airsleeve-0.2.12/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.13.tar.gz | tar xz
+sudo airsleeve-0.2.13/install.sh
 ```
 
 ## Backup
@@ -110,6 +121,7 @@ Not included: passwords, Wi-Fi, the hostname, the DAC levels and your music. The
 
 - Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
+- Cron is off, because its standard jobs do nothing here; systemd timers do that work. To use cron yourself, run `sudo systemctl unmask cron && sudo systemctl enable --now cron`. An update leaves it on once you have added a job.
 - Automatic apt jobs are off, so **you install security updates yourself** under **Settings > Updates**.
 - Settings, radio stations and their logos, and your own covers are only written when you change something. Music is never copied to the card.
 - The list of albums and a small copy of each cover (about 20 kB) are written when a scan finds something new.
@@ -134,14 +146,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.2.12.img.xz image/
+build/vm.sh pull out/airsleeve-0.2.13.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.2.12.img.xz
+python3 build/make-manifest.py image/airsleeve-0.2.13.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to regenerate the bookmark icons and the startup screen.

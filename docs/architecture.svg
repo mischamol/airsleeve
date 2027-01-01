@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 510" role="img" aria-labelledby="n"><title id="n">How sound travels through AirSleeve</title>
+<style>text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;text-anchor:middle}.t{font-size:14px;font-weight:600;fill:#1f2328}.s{font-size:12px;fill:#59636e}.l{text-anchor:start}
+rect{stroke-width:1}.b{fill:#fff}.g{fill:#f0f1f3;stroke:#8c959f}.p{fill:#eeedfe;stroke:#7f77dd}.q{fill:#e1f5ee;stroke:#1d9e75}.c{fill:none;stroke:#8c959f}.a{fill:none;stroke:#6e7781;stroke-width:1.5}.d{stroke-dasharray:4 4}.h{fill:none;stroke:#6e7781;stroke-width:1.5}
+@media (prefers-color-scheme:dark){.t{fill:#f0f6fc}.s{fill:#b1bac4}.b{fill:#0d1117}.g{fill:#21262d;stroke:#6e7681}.p{fill:#3c3489;stroke:#afa9ec}.q{fill:#085041;stroke:#5dcaa5}.c{stroke:#6e7681}.a,.h{stroke:#9198a1}}</style>
+<defs><marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="h" d="M2 1L8 5L2 9"/></marker></defs>
+<rect class="b" width="680" height="510" rx="12"/>
+<rect class="g" x="20" y="40" width="130" height="56" rx="8"/><text class="t" x="85" y="64">Internet radio</text><text class="s" x="85" y="83">Streams</text>
+<rect class="g" x="20" y="116" width="130" height="56" rx="8"/><text class="t" x="85" y="140">Your own files</text><text class="s" x="85" y="159">USB or NAS</text>
+<rect class="g" x="20" y="192" width="130" height="56" rx="8"/><text class="t" x="85" y="216">AirPlay devices</text><text class="s" x="85" y="235">iPhone, Apple TV</text>
+<path class="a" d="M150 68H164V98H176" marker-end="url(#h)"/>
+<path class="a" d="M150 144H164V114H176" marker-end="url(#h)"/>
+<rect class="p" x="178" y="78" width="100" height="56" rx="8"/><text class="t" x="228" y="102">FFmpeg</text><text class="s" x="228" y="121">Decodes</text>
+<path class="a" d="M278 106H306" marker-end="url(#h)"/>
+<rect class="p" x="308" y="78" width="124" height="56" rx="8"/><text class="t" x="370" y="102">raop.py</text><text class="s" x="370" y="121">AirPlay 1 sender</text>
+<rect class="c" x="464" y="40" width="196" height="354" rx="12"/><text class="t" x="562" y="64">shairport-sync</text>
+<path class="a" d="M432 98H478" marker-end="url(#h)"/>
+<path class="a" d="M150 220H448V120H478" marker-end="url(#h)"/>
+<rect class="q" x="480" y="78" width="164" height="56" rx="8"/><text class="t" x="562" y="102">Receive</text><text class="s" x="562" y="121">One source at a time</text>
+<rect class="q" x="480" y="158" width="164" height="56" rx="8"/><text class="t" x="562" y="182">Resample</text><text class="s" x="562" y="201">Only when needed</text>
+<rect class="q" x="480" y="238" width="164" height="56" rx="8"/><text class="t" x="562" y="262">Convolution</text><text class="s" x="562" y="281">When turned on</text>
+<rect class="q" x="480" y="318" width="164" height="56" rx="8"/><text class="t" x="562" y="342">Loudness and volume</text><text class="s" x="562" y="361">With software volume</text>
+<path class="a" d="M562 134V156" marker-end="url(#h)"/>
+<path class="a" d="M562 214V236" marker-end="url(#h)"/>
+<path class="a" d="M562 294V316" marker-end="url(#h)"/>
+<rect class="g" x="270" y="238" width="150" height="56" rx="8"/><text class="t" x="345" y="262">Filter files</text><text class="s" x="345" y="281">44.1 and 48 kHz</text>
+<path class="a d" d="M420 266H478" marker-end="url(#h)"/>
+<path class="a" d="M562 374V432" marker-end="url(#h)"/>
+<rect class="g" x="480" y="434" width="164" height="56" rx="8"/><text class="t" x="562" y="458">HAT or DAC</text><text class="s" x="562" y="477">To your amplifier</text>
+<rect class="p" x="20" y="400" width="14" height="14" rx="3"/><text class="s l" x="42" y="411">Only for radio and your own files</text>
+<rect class="q" x="20" y="424" width="14" height="14" rx="3"/><text class="s l" x="42" y="435">For every source</text>
+<path class="a d" d="M20 455H34"/><text class="s l" x="42" y="459">A setting, not sound</text>
+</svg>
