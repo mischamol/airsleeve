@@ -697,6 +697,20 @@ if (kiosk) {
       h("div", {}, numeric ? null : key(sym ? "abc" : "#+=", () => { sym = !sym; draw(); }, "w"), numeric ? null : key("space", () => type(" "), "sp"),
         key("Done", () => { const t = oskTarget; t.dispatchEvent(new Event("change", { bubbles: true })); if (t.form) t.form.requestSubmit(); t.blur(); }, "w primary")));
   };
+  // A touch only becomes a click when the finger lifts. If the keyboard or the black screen has gone by then, the click
+  // would land on whatever was below it, such as Shutdown. So a touch that closes one of those does nothing else.
+  let used = false;
+  const sameForm = (t) => t.closest("form, dialog")?.contains(oskTarget);
+  addEventListener("pointerdown", (e) => {
+    const osk = $("#osk");
+    used = !$("#blank").hidden || (!osk.hidden && (osk.contains(e.target) || !(e.target.matches(TYPED) || sameForm(e.target))));
+  }, true);
+  addEventListener("keydown", () => { used = false; }, true);
+  for (const ev of ["mousedown", "mouseup", "click"]) addEventListener(ev, (e) => {
+    if (!used || !e.isTrusted) return;
+    e.preventDefault(); e.stopPropagation();
+    if (ev === "click" && !$("#osk").hidden && !$("#osk").contains(e.target)) oskTarget.blur(); // beside the keyboard: close it
+  }, true);
   $("#osk").addEventListener("pointerdown", (e) => e.preventDefault()); // between two keys: keep the keyboard open
   addEventListener("focusin", (e) => {
     if (!e.target.matches(TYPED)) return;

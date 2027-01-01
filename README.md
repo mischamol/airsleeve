@@ -109,8 +109,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 You can also update AirSleeve by hand. Log in over SSH and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v1.0.tar.gz | tar xz
-sudo airsleeve-1.0/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v1.0.1.tar.gz | tar xz
+sudo airsleeve-1.0.1/install.sh
 ```
 
 ## Backup
@@ -148,14 +148,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-1.0.img.xz image/
+build/vm.sh pull out/airsleeve-1.0.1.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-1.0.img.xz
+python3 build/make-manifest.py image/airsleeve-1.0.1.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to regenerate the bookmark icons and the startup screen.
