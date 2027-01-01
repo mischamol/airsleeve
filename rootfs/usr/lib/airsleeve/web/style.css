@@ -89,7 +89,7 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .bar2 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; } .bar2 h2 { flex: 1; margin: 0; font-size: 20px; } .bar2 + .note { margin: 0 0 14px; }
 .album { display: grid; grid-template-columns: min(240px, 36vw) minmax(0, 1fr); gap: 20px; align-items: center; } .album h2 { margin: 0; font-size: clamp(20px, 4vmin + 6px, 30px); line-height: 1.15; overflow-wrap: anywhere; } .album p { margin: 6px 0 0; }
 .song > i { width: 26px; text-align: right; font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; } .song > small { font-variant-numeric: tabular-nums; } .card > .song:first-child { border-top: 0; } .song[aria-current] { color: var(--accent); }
-.tile[hidden] { display: none; } .bar2 input { flex: 1 1 200px; } .bar2 > .note { margin: 0; }
+.tile[hidden] { display: none; } #songs:empty { display: none; } #songs .card .note { margin: 0; padding: 12px 0; border-top: 1px solid var(--line); } .bar2 input { flex: 1 1 200px; } .bar2 > .note { margin: 0; }
 .many .tile { content-visibility: auto; contain-intrinsic-size: auto 210px; } .many .pic { box-shadow: none; } .many .tile[aria-current] .pic { outline-offset: -3px; }
 .term { height: calc(14 * 1.45em + 24px); max-height: none; margin: 0; font-size: 11px; line-height: 1.45; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
 #bye { position: fixed; inset: 0; z-index: 90; background: var(--bg); }

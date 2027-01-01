@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Plays internet radio and local files through shairport-sync. A service of its own, so that updating
 or restarting the GUI does not stop the music. The GUI talks to it over a socket in /run."""
-import asyncio, hashlib, json, logging, os, random, re, signal, sys, time, urllib.parse
+import asyncio, hashlib, json, logging, os, random, re, signal, sys, time, unicodedata, urllib.parse
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
@@ -1167,6 +1167,30 @@ def split_name(parts):
     return (name, artist) if dash else (parts[0], "")
 
 
+def fold(s):
+    """For searching: without capitals and accents, so that bjork finds Björk."""
+    return "".join(x for x in unicodedata.normalize("NFKD", s) if not unicodedata.combining(x)).casefold()
+
+
+def song_list(found):
+    """All songs in the remembered albums, by title, with the text to search in."""
+    out = []
+    for a in found:
+        about = fold(f"{a['artist']} {a['name']}")
+        for f in a.get("songs", []):
+            name = os.path.splitext(f)[0]
+            title = re.sub(r"^\d{1,3}[ ._-]+(?=\S)", "", name)      # without the track number
+            out.append((fold(name), about, {"path": f"{a['path']}/{f}", "title": title, "artist": a["artist"], "album": a["name"]}))
+    return sorted(out, key=lambda x: (natural(x[2]["title"]), natural(x[2]["artist"])))
+
+
+def find_songs(songs, q, most=100):
+    """Every word must be in the title, artist or album, and at least one in the title: albums are found separately."""
+    words = fold(q).split()
+    hits = [s for name, about, s in songs if all(w in name or w in about for w in words) and any(w in name for w in words)]
+    return {"count": len(hits), "songs": hits[:most]}
+
+
 def library_file(place):
     return f"{LIBRARY}/{hashlib.sha1(place.encode()).hexdigest()[:16]}.json"
 
@@ -1243,6 +1267,7 @@ class Index:
 
     def __init__(self):
         self.version, self.found, self.want, self.task, self.sorted = 0, {}, [], None, (None, [])
+        self.songs = None, []
         self.state, self.shown, self.problem = {}, 0.0, ""
 
     def view(self, brief=False):
@@ -1255,6 +1280,13 @@ class Index:
                 self.sorted = self.version, [{**{k: a[k] for k in ("path", "name", "artist")}, "cover": a["cover"] and a["id"], "own": own.stamp(a["path"])} for a in every]
             out["albums"] = self.sorted[1]
         return out
+
+    async def search(self, q):
+        """In a thread, because a large collection takes a moment and the music must not wait."""
+        if self.songs[0] != self.version:
+            version, found = self.version, [a for d in self.found.values() for a in d["albums"]]
+            self.songs = version, await asyncio.to_thread(song_list, found)
+        return await asyncio.to_thread(find_songs, self.songs[1], q)
 
     def changed(self):
         self.version += 1
@@ -1274,7 +1306,7 @@ class Index:
                     same = d
                 if same:
                     self.found[p] = d
-                if not same or not d["complete"]:
+                if not same or not d["complete"] or any("songs" not in a for a in d["albums"]):     # remembered by an older version
                     self.scan([p])
         self.changed()
 
@@ -1326,6 +1358,12 @@ index = Index()
 @routes.get("/albums")
 async def get_albums(req):
     return web.json_response(index.view(bool(req.query.get("status"))))
+
+
+@routes.get("/songs")
+async def get_songs(req):
+    q = req.query.get("q", "").strip()[:100]
+    return web.json_response(await index.search(q) if q else {"count": 0, "songs": []})
 
 
 @routes.post("/albums/scan")

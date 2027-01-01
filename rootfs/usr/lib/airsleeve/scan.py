@@ -16,7 +16,7 @@ def say(**k):
 
 
 def folders(root):
-    """Every folder with music: its path below root, its first song and a fingerprint of its music and pictures.
+    """Every folder with music: its path below root, its songs and a fingerprint of its music and pictures.
     A disk that fails halfway raises an error, because its albums must not be forgotten."""
     todo = [""]
     while todo:
@@ -43,7 +43,7 @@ def folders(root):
             continue
         todo += dirs
         if songs:
-            yield rel, min(songs, key=media.natural), hashlib.sha1("\n".join([rel, *sorted(marks)]).encode("utf-8", "replace")).hexdigest()[:20]
+            yield rel, sorted(songs, key=media.natural), hashlib.sha1("\n".join([rel, *sorted(marks)]).encode("utf-8", "replace")).hexdigest()[:20]
 
 
 async def main(place, name, ident):
@@ -52,11 +52,12 @@ async def main(place, name, ident):
     have = {a["id"]: a["cover"] for a in old["albums"]} if old else {}
     file = lambda i: f"{media.LIBRARY}/covers/{i}.jpg"
     albums, first, shown = [], {}, time.monotonic()
-    for rel, song, sig in folders(root):
+    for rel, songs, sig in folders(root):
         title, artist = media.split_name(rel.split("/")) if rel else (name, "")
         i = hashlib.sha1(f"{place}|{sig}".encode()).hexdigest()[:20]
-        albums.append({"path": f"{place}/{rel}" if rel else place, "name": title, "artist": artist, "id": i, "cover": bool(have.get(i)) or os.path.exists(file(i))})
-        first[i] = f"{root}/{rel}/{song}" if rel else f"{root}/{song}"
+        albums.append({"path": f"{place}/{rel}" if rel else place, "name": title, "artist": artist, "id": i, "cover": bool(have.get(i)) or os.path.exists(file(i)),
+                       "songs": [s for s in songs if s.isprintable()]})
+        first[i] = f"{root}/{rel}/{songs[0]}" if rel else f"{root}/{songs[0]}"
         if time.monotonic() - shown > 0.5:
             shown = time.monotonic()
             say(albums=len(albums))

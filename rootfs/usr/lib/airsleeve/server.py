@@ -585,7 +585,7 @@ async def upload(req):
     return data
 
 
-@routes.get("/api/music/{what:options|album|albums}")
+@routes.get("/api/music/{what:options|album|albums|songs}")
 async def music_get(req):
     return ok(await A.ask_media("GET", "/" + req.match_info["what"], params=dict(req.query)))
 

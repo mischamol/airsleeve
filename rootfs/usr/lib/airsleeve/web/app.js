@@ -332,6 +332,7 @@ function showScan() {
   b.disabled = !!scan.scanning; b.textContent = scan.scanning ? "Scanning…" : "Scan for changes";
   $("#count").textContent = scan.scanning ? scanText() : scan.problem || (scan.at ? `Last scan: ${when(scan.at)}` : "Not scanned yet");
 }
+const plain = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase(); // bjork finds Björk
 let fromList = false, fromTab = "files", wanted = "", listTop = 0;
 const openFolder = (p, list = false) => { const y = tab === "files" ? $("#main").scrollTop : listTop; if (tab !== "files/folder") fromTab = tab; fromList = list; folder = p; $("#main").dataset.tab = ""; if (tab === "files/folder") render(); else go("files/folder"); listTop = y; };
 const pages = {
@@ -356,18 +357,29 @@ const pages = {
     const [b, all] = await Promise.all([api("music/browse"), api("music/albums").catch(() => null)]);
     const list = all ? all.albums : [], url = (a) => a.own ? `/api/music/cover?path=${encodeURIComponent(a.path)}&v=${a.own}` : a.cover === undefined ? "/api/music/cover?path=" + encodeURIComponent(a.path) : a.cover ? "/api/music/cover?id=" + a.cover : null, count = h("span", { class: "note", id: "count" });
     scan = all;
-    const tiles = list.map((a) => [`${a.artist} ${a.name}`.toLowerCase(), tile(picture(url(a), a.name, "note"), a.name, a.artist, () => openFolder(a.path, true), P.kind === "files" && P.path?.slice(0, P.path.lastIndexOf("/")) === a.path)]);
+    const tiles = list.map((a) => [plain(`${a.artist} ${a.name}`), tile(picture(url(a), a.name, "note"), a.name, a.artist, () => openFolder(a.path, true), P.kind === "files" && P.path?.slice(0, P.path.lastIndexOf("/")) === a.path)]);
+    const grid = h("div", { class: "grid" + (list.length > 150 ? " many" : "") }, tiles.map((t) => t[1]));
     const filter = () => {
-      const w = wanted.toLowerCase().split(/\s+/).filter(Boolean); let n = 0;
+      const w = plain(wanted).split(/\s+/).filter(Boolean); let n = 0;
       for (const [text, t] of tiles) { t.hidden = !w.every((x) => text.includes(x)); n += !t.hidden; }
+      grid.hidden = !n;
       count.textContent = all?.scanning ? scanText() : w.length ? `${n} of ${list.length} album${list.length === 1 ? "" : "s"}` : `${list.length} album${list.length === 1 ? "" : "s"}` + (all?.at ? `, scanned ${when(all.at)}` : "");
     };
-    const q = h("input", { type: "search", "aria-label": "Search albums", placeholder: "Search album or artist", value: wanted, autocomplete: "off", maxLength: 60, oninput: (e) => { wanted = e.target.value; filter(); } });
-    filter();
+    const songs = h("div", { id: "songs" }); let asked = 0, later;
+    const findSongs = async () => {
+      const n = ++asked, q = wanted.trim(); let r = null;
+      if (q.length > 1) try { r = await api("music/songs?q=" + encodeURIComponent(q)); } catch { /* still the version before an update */ }
+      if (n !== asked) return;
+      songs.replaceChildren(...(r?.count ? [card(`${r.count} song${r.count === 1 ? "" : "s"}`, r.songs.map((s) => h("button", { class: "pick song", onclick: () => play({ kind: "files", path: s.path }), ...(P.kind === "files" && P.path === s.path ? { "aria-current": "true" } : {}) },
+        h("span", {}, s.title, h("small", {}, [s.artist, s.album].filter(Boolean).join(" · "))))), r.count > r.songs.length ? h("p", { class: "note" }, `These are the first ${r.songs.length}. Type more to find fewer songs.`) : null)] : r && grid.hidden ? [h("p", { class: "note" }, "No albums or songs found.")] : []));
+    };
+    const q = h("input", { type: "search", "aria-label": "Search albums and songs", placeholder: "Search music", value: wanted, autocomplete: "off", maxLength: 60,
+      onkeydown: (e) => e.key === "Enter" && e.target.blur(), oninput: (e) => { wanted = e.target.value; filter(); clearTimeout(later); later = setTimeout(findSongs, 200); } });
+    filter(); await findSongs();
     return [b.problem ? h("p", { class: "note" }, b.problem) : null, all ? null : h("p", { class: "note" }, "An update is installed. Your albums show here once the music has stopped."),
-      b.places.length && all ? h("div", { class: "bar2" }, list.length > 12 ? q : null, count) : null,
+      b.places.length && all ? h("div", { class: "bar2" }, list.length ? q : null, count) : null,
       all?.problem ? h("p", { class: "note" }, all.problem) : null,
-      list.length ? h("div", { class: "grid" + (list.length > 150 ? " many" : "") }, tiles.map((t) => t[1])) : null,
+      list.length ? grid : null, songs,
       all && b.places.length && !list.length && !all.scanning ? h("p", { class: "note" }, "There is no music on the connected disk or share.") : null,
       b.places.length || b.problem ? null : h("p", { class: "note" }, "Connect a USB disk, or add a network share under Settings > Radio and files. Your albums then show here.")];
   },
@@ -654,6 +666,7 @@ setInterval(() => {
 
 // ---- Local screen: keyboard and sleep ----
 let oskTarget, shift = false, sym = false;
+const TYPED = "input:is([type=text], [type=search], [type=password], [type=number])";
 function oskHide() { $("#osk").hidden = true; document.body.classList.remove("osk"); }
 if (kiosk) {
   document.body.classList.add("touch", "kiosk");
@@ -668,8 +681,8 @@ if (kiosk) {
   })();
   addEventListener("contextmenu", (e) => e.preventDefault());
   const L = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"], Y = ["1234567890", "!@#$%^&*()", "-_=+[]{}/\\", ";:'\",.<>?|~`"];
-  const type = (k) => {
-    const t = oskTarget; if (!t) return;
+  const type = (k) => { if (oskTarget) { put(oskTarget, k); oskTarget.dispatchEvent(new Event("input", { bubbles: true })); } };
+  const put = (t, k) => {
     if (t.type === "number") { t.value = k === "⌫" ? t.value.slice(0, -1) : t.value + k; return; }
     const [a, b] = [t.selectionStart, t.selectionEnd];
     if (k === "⌫") t.setRangeText("", a === b ? Math.max(0, a - 1) : a, b, "end");
@@ -684,14 +697,15 @@ if (kiosk) {
       h("div", {}, numeric ? null : key(sym ? "abc" : "#+=", () => { sym = !sym; draw(); }, "w"), numeric ? null : key("space", () => type(" "), "sp"),
         key("Done", () => { const t = oskTarget; t.dispatchEvent(new Event("change", { bubbles: true })); if (t.form) t.form.requestSubmit(); t.blur(); }, "w primary")));
   };
+  $("#osk").addEventListener("pointerdown", (e) => e.preventDefault()); // between two keys: keep the keyboard open
   addEventListener("focusin", (e) => {
-    if (!e.target.matches("input[type=text],input[type=password],input[type=number]")) return;
+    if (!e.target.matches(TYPED)) return;
     oskTarget = e.target; shift = sym = false; draw();
     // Everything outside a modal dialog is inert, so the keyboard moves into it.
     (e.target.closest("dialog") || document.body).append($("#osk"));
     $("#osk").hidden = false; document.body.style.setProperty("--osk", $("#osk").offsetHeight + "px"); document.body.classList.add("osk"); setTimeout(() => e.target.scrollIntoView({ block: "center" }), 50);
   });
-  addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement?.matches("input[type=text],input[type=password],input[type=number]")) oskHide(); }, 0));
+  addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement?.matches(TYPED)) oskHide(); }, 0));
   // Not Date.now(): without a clock battery the time jumps ahead once the Pi is online, and the screen would go off at once
   let quiet = performance.now(); // last touch or music
   const wake = () => { quiet = performance.now(); };

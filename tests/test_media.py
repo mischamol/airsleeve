@@ -75,14 +75,24 @@ class Media(unittest.TestCase):
         self.assertEqual(media.split_name(["Rock", "Heart", "Greatest Hits", "CD 2"]), ("Greatest Hits (CD 2)", "Heart"))
         self.assertEqual(media.split_name(["Heart - Little Queen"]), ("Little Queen", "Heart"))
         self.assertEqual(media.split_name(["Disc 1"]), ("Disc 1", ""))
-        found = {rel: (song, sig) for rel, song, sig in scan.folders(T + "/music/nas")}
-        self.assertEqual({k: v[0] for k, v in found.items()}, {"": "2.flac", "B": "1.ogg"})
+        found = {rel: (songs, sig) for rel, songs, sig in scan.folders(T + "/music/nas")}
+        self.assertEqual({k: v[0] for k, v in found.items()}, {"": ["2.flac", "10.mp3"], "B": ["1.ogg"]})
         with open(T + "/music/nas/B/cover.jpg", "w") as f:
             f.write("x")
-        again = {rel: sig for rel, song, sig in scan.folders(T + "/music/nas")}
+        again = {rel: sig for rel, songs, sig in scan.folders(T + "/music/nas")}
         self.assertEqual((again[""] == found[""][1], again["B"] == found["B"][1]), (True, False))
         os.unlink(f.name)
         self.assertRaises(OSError, lambda: list(scan.folders(T + "/music/usb/gone")))
+
+    def test_find_songs(self):
+        songs = media.song_list([{"path": "nas/B/Post", "name": "Post", "artist": "Bj\u00f6rk", "songs": ["02 Hyperballad.mp3", "01_Army of Me.flac"]},
+                                 {"path": "nas/C/Army", "name": "Army", "artist": "C", "songs": ["99 Luftballons.mp3"]}, {"path": "nas/old", "name": "old", "artist": ""}])
+        find = lambda q: [s["title"] for s in media.find_songs(songs, q)["songs"]]
+        self.assertEqual(find("ARMY"), ["Army of Me"])              # not every song of the album Army
+        self.assertEqual(find("bjork hyper"), ["Hyperballad"])
+        self.assertEqual((find("bjork"), find("mp3"), find("99 luft")), ([], [], ["Luftballons"]))
+        self.assertEqual(media.find_songs(songs, "a", 1)["count"], 3)
+        self.assertEqual(media.find_songs(songs, "army me")["songs"][0]["path"], "nas/B/Post/01_Army of Me.flac")
 
     def test_own_cover(self):
         media.OWN = T + "/own"

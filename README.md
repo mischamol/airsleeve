@@ -58,6 +58,8 @@ The player shows the artist, title and cover of the current song, if the station
 
 The **Files** tab shows the albums of all your disks and your share together, sorted by artist. Every folder with music is an album, however deep it is; the folder above it is taken as the artist, as in `Artist/Album`. A disk or share is scanned in the background the first time you connect it. AirSleeve remembers the albums and covers, also when you take the disk out or restart. After you add or change music, press **Scan for changes** under **Settings > Radio and files**; covers are only read again for folders that changed.
 
+The search field finds artists, albums and songs, with or without accents. Songs are found by their file name, and by the artist and album of their folder. Choosing a song plays the rest of its album after it. On the local screen, an on-screen keyboard appears when you touch a text field.
+
 To use your own cover, open the album on a computer or phone and press **Choose a cover**. It is kept on the SD card, because disks and shares are read-only, and it stays after a new scan. **Remove my cover** brings back the cover from the files.
 
 The cover is `cover`, `folder`, `front` or `albumart` (JPEG or PNG) in the folder, or the one inside the first song. Choose an album to see its songs. Choosing a song plays the rest of the album after it. Under **Settings > Radio and files** you can also browse the folders of a disk or share; in a folder that contains other folders, **Play all** and **Shuffle** play everything below it. MP3, AAC, ALAC, FLAC, Ogg, Opus, WAV, AIFF, WMA, APE, WavPack and DSD are supported.
