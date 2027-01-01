@@ -1,10 +1,32 @@
 #!/usr/bin/python3
 """Creates /run/airsleeve/shairport-sync.conf. Runs as ExecCondition of shairport-sync:
 exit code 1 means 'no audio output', so the service is skipped instead of crashing."""
-import grp, json, os, subprocess, sys
+import grp, json, os, socket, subprocess, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
+
+
+def wake_nqptp(seconds=10):
+    """Waits until nqptp is ready. It counts as started before it listens, and it only makes the shared memory with
+    its version number when it is asked to. If shairport-sync is too early it stops, or falls back to AirPlay 1."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            with open("/dev/shm/nqptp", "rb") as f:
+                if any(f.read(2)):
+                    return
+        except OSError:
+            pass
+        for family, kind, proto, _, address in socket.getaddrinfo("localhost", 9000, type=socket.SOCK_DGRAM):
+            try:
+                with socket.socket(family, kind, proto) as u:
+                    u.sendto(b"/nqptp T\0", address)  # what shairport-sync itself sends first
+            except OSError:
+                pass
+        time.sleep(0.05)
+    print("nqptp is not ready", file=sys.stderr)
+
 
 v = c.load()
 dev = c.resolve_device(v["output_device"], c.devices())
@@ -31,3 +53,5 @@ c.write_atomic(c.CONF, c.generate(v, dev), 0o640)
 if os.geteuid() == 0:
     os.chown(c.CONF, 0, grp.getgrnam("shairport-sync").gr_gid)
 print("Output:", dev["id"])
+if v["service_type"] != "classic":
+    wake_nqptp()
