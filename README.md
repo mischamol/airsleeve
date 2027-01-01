@@ -4,7 +4,7 @@
 
 A minimal image that turns a Raspberry Pi 4 or 5 into a music player for AirPlay 2, internet radio and your own files on a USB disk or NAS. Everything plays through [shairport-sync](https://github.com/mikebrady/shairport-sync) 5.9, with the same convolution and loudness. You control it in the browser or on a touchscreen, and it supports audio HATs. It is based on Raspberry Pi OS Lite (Debian 13, 64-bit).
 
-> **Test release.** AirSleeve is mostly tested in a virtual machine. Playback is confirmed on a Raspberry Pi 4 with an Audiophonics Digipi+ Pro. Raspberry Pi 5, other HATs and Wi-Fi are still untested, and so are radio, music files and the startup and shutdown screens on a real Raspberry Pi.
+> **Tested on.** AirPlay, radio, music files and the local screen are in use on a Raspberry Pi 4 with an Audiophonics Digipi+ Pro. Raspberry Pi 5, other HATs and Wi-Fi have not been tested on real hardware yet.
 
 <p>
   <img src="docs/player.png" width="24%" alt="Player with album art, controls, volume and audio quality">
@@ -104,11 +104,11 @@ Go to **Settings > Updates** and press **Check for updates**, then the update bu
 
 Music keeps playing during the update. Nothing restarts until you agree to it. If a new shairport-sync does not start, the previous one is restored. If one step fails, the others still run.
 
-Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
+You can also update AirSleeve by hand. Log in over SSH and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.15.tar.gz | tar xz
-sudo airsleeve-0.2.15/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v1.0.tar.gz | tar xz
+sudo airsleeve-1.0/install.sh
 ```
 
 ## Backup
@@ -119,7 +119,7 @@ Not included: passwords, Wi-Fi, the hostname, the DAC levels and your music. The
 
 ## SD card writes
 
-- Logs are kept in RAM (log2ram) and written to the card once a day and at shutdown.
+- Logs are kept in RAM. The system log, which AirPlay, radio and the GUI write to, is gone after a restart. Other files in `/var/log` are written to the card once a day and at shutdown (log2ram).
 - `/tmp`, `/var/tmp`, album art, the browser and the generated shairport-sync configuration are kept in RAM. Swap uses zram.
 - Cron is off, because its standard jobs do nothing here; systemd timers do that work. To use cron yourself, run `sudo systemctl unmask cron && sudo systemctl enable --now cron`. An update leaves it on once you have added a job.
 - Automatic apt jobs are off, so **you install security updates yourself** under **Settings > Updates**.
@@ -146,14 +146,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.2.15.img.xz image/
+build/vm.sh pull out/airsleeve-1.0.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.2.15.img.xz
+python3 build/make-manifest.py image/airsleeve-1.0.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to regenerate the bookmark icons and the startup screen.
@@ -182,6 +182,7 @@ If you change `SHAIRPORT_TAG`, first delete `out/airplay-bins.tar` in the VM.
 | `docs/` | Screenshots |
 | `build/` | Build and test scripts |
 | `install.sh` | Updates AirSleeve on an existing installation |
+| `LICENSE` | MIT license |
 | `tests/` | Tests for the settings logic, mixer detection, radio and files, and the startup screen |
 
 ## Software used
@@ -191,5 +192,11 @@ AirSleeve includes [shairport-sync](https://github.com/mikebrady/shairport-sync)
 Radio and files are decoded with [FFmpeg](https://ffmpeg.org). They then go to shairport-sync over AirPlay 1, on the device itself. No separate program is used for that: the sender is part of AirSleeve, in `raop.py`.
 
 Stations come from [radio-browser.info](https://www.radio-browser.info). The HAT list is partly based on the one from [moOde](https://github.com/moode-player/moode).
+
+## License
+
+AirSleeve itself is available under the [MIT license](LICENSE). The image also contains the software above, and many packages from Raspberry Pi OS and Debian. Those keep their own licenses; for the packages, you find them on the Raspberry Pi in `/usr/share/doc`.
+
+The names and overlays in the HAT list (`hats.json`) come partly from moOde, which is available under GPL-3.0.
 
 AirPlay is a trademark of Apple Inc. This project is not affiliated with Apple.
