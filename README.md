@@ -85,7 +85,7 @@ You can change both for each filter with the pencil next to it in the menu, and 
 
 ## How the sound travels
 
-<img src="docs/architecture.svg" width="680" alt="Radio and your own files go through FFmpeg and raop.py to shairport-sync, and AirPlay devices go there directly. In shairport-sync, all sound is resampled when needed, then goes through convolution, loudness and volume to the HAT or DAC.">
+<img src="docs/architecture.svg" width="680" alt="Radio and your own files go through FFmpeg and raop.py to shairport-sync, and AirPlay 1 and 2 devices go there directly. In shairport-sync, all sound is resampled when needed, then goes through convolution, loudness and volume to the HAT or DAC.">
 
 - Sources are never mixed. If someone starts AirPlay, your radio or file pauses.
 - `raop.py` is part of AirSleeve. It sends radio and files to shairport-sync on the same Raspberry Pi, as an AirPlay device would.
@@ -107,8 +107,8 @@ Music keeps playing during the update. Nothing restarts until you agree to it. I
 Versions before 0.1.2 cannot update themselves yet. Log in over SSH once and run the commands below. This restarts AirPlay and the local screen.
 
 ```bash
-curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.14.tar.gz | tar xz
-sudo airsleeve-0.2.14/install.sh
+curl -L https://github.com/mischamol/airsleeve/archive/refs/tags/v0.2.15.tar.gz | tar xz
+sudo airsleeve-0.2.15/install.sh
 ```
 
 ## Backup
@@ -146,14 +146,14 @@ build/vm.sh start
 build/vm.sh push ./ src/
 build/vm.sh ssh 'sudo apt-get update && sudo apt-get install -y git rsync xz-utils parted zerofree e2fsprogs systemd-container curl'
 build/vm.sh ssh '. src/build/versions.env; curl -L $RPIOS_URL | xz -d > base.img && sudo src/build/build-image.sh base.img out && sudo xz -T0 out/airsleeve-$IMAGE_VERSION.img'
-build/vm.sh pull out/airsleeve-0.2.14.img.xz image/
+build/vm.sh pull out/airsleeve-0.2.15.img.xz image/
 build/vm.sh stop
 ```
 
 Then create a local Imager manifest:
 
 ```bash
-python3 build/make-manifest.py image/airsleeve-0.2.14.img.xz
+python3 build/make-manifest.py image/airsleeve-0.2.15.img.xz
 ```
 
 If you change the logo, run `build/make-icons.py` on an AirSleeve system to regenerate the bookmark icons and the startup screen.

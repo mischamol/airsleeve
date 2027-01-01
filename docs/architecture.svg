@@ -6,7 +6,7 @@ rect{stroke-width:1}.b{fill:#fff}.g{fill:#f0f1f3;stroke:#8c959f}.p{fill:#eeedfe;
 <rect class="b" width="680" height="510" rx="12"/>
 <rect class="g" x="20" y="40" width="130" height="56" rx="8"/><text class="t" x="85" y="64">Internet radio</text><text class="s" x="85" y="83">Streams</text>
 <rect class="g" x="20" y="116" width="130" height="56" rx="8"/><text class="t" x="85" y="140">Your own files</text><text class="s" x="85" y="159">USB or NAS</text>
-<rect class="g" x="20" y="192" width="130" height="56" rx="8"/><text class="t" x="85" y="216">AirPlay devices</text><text class="s" x="85" y="235">iPhone, Apple TV</text>
+<rect class="g" x="20" y="192" width="130" height="56" rx="8"/><text class="t" x="85" y="216">AirPlay devices</text><text class="s" x="85" y="235">AirPlay 1 and 2</text>
 <path class="a" d="M150 68H164V98H176" marker-end="url(#h)"/>
 <path class="a" d="M150 144H164V114H176" marker-end="url(#h)"/>
 <rect class="p" x="178" y="78" width="100" height="56" rx="8"/><text class="t" x="228" y="102">FFmpeg</text><text class="s" x="228" y="121">Decodes</text>
