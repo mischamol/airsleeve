@@ -698,12 +698,12 @@ if (kiosk) {
         key("Done", () => { const t = oskTarget; t.dispatchEvent(new Event("change", { bubbles: true })); if (t.form) t.form.requestSubmit(); t.blur(); }, "w primary")));
   };
   // A touch only becomes a click when the finger lifts. If the keyboard or the black screen has gone by then, the click
-  // would land on whatever was below it, such as Shutdown. So a touch that closes one of those does nothing else.
+  // would land on whatever was below it, such as Shutdown. So a touch that closes one of those does nothing else, except on search results.
   let used = false;
-  const sameForm = (t) => t.closest("form, dialog")?.contains(oskTarget);
+  const belongs = (t) => t.closest("form, dialog")?.contains(oskTarget) || t.closest(tab === "radio/search" ? ".entry" : ".tile, .song"); // its buttons, and what was found
   addEventListener("pointerdown", (e) => {
     const osk = $("#osk");
-    used = !$("#blank").hidden || (!osk.hidden && (osk.contains(e.target) || !(e.target.matches(TYPED) || sameForm(e.target))));
+    used = !$("#blank").hidden || (!osk.hidden && (osk.contains(e.target) || !(e.target.matches(TYPED) || belongs(e.target))));
   }, true);
   addEventListener("keydown", () => { used = false; }, true);
   for (const ev of ["mousedown", "mouseup", "click"]) addEventListener(ev, (e) => {
